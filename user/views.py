@@ -1,13 +1,105 @@
+import hmac
+import re
 import requests
+import secrets
+from datetime import timedelta
+from django.contrib.auth.password_validation import validate_password
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.response import Response
 from rest_framework import status
 from django.contrib.auth import get_user_model, authenticate
+from django.core.exceptions import ValidationError as DjangoValidationError
+from django.core.validators import validate_email
+from django.db import IntegrityError, transaction
 from rest_framework.permissions import AllowAny
 from rest_framework_simplejwt.tokens import RefreshToken
 from django.conf import settings
+from django.utils import timezone
+from email_verification.models import EmailVerification
+from .email_service import EmailConfigurationError, EmailDeliveryError, send_verification_email
 
 User = get_user_model()
+VERIFICATION_CODE_TTL = timedelta(minutes=10)
+VERIFICATION_SEND_COOLDOWN = timedelta(minutes=1)
+MAX_VERIFICATION_ATTEMPTS = 5
+
+
+def _normalize_email(value):
+    if not isinstance(value, str):
+        return None
+    email = value.strip().lower()
+    if not email:
+        return None
+    try:
+        validate_email(email)
+    except DjangoValidationError:
+        return None
+    return email
+
+
+def _verification_digest(email, code):
+    return hmac.new(
+        settings.SECRET_KEY.encode('utf-8'),
+        f'{email}:{code}'.encode('utf-8'),
+        'sha256',
+    ).hexdigest()
+
+
+@api_view(['POST'])
+@permission_classes([AllowAny])
+def send_email_verification(request):
+    if not hasattr(request.data, 'get'):
+        return Response({'error': '请求格式无效'}, status=status.HTTP_400_BAD_REQUEST)
+    email = _normalize_email(request.data.get('email'))
+    if email is None:
+        return Response({'error': '请输入有效的邮箱地址'}, status=status.HTTP_400_BAD_REQUEST)
+
+    if User.objects.filter(email__iexact=email).exists():
+        return Response({'error': '该邮箱已注册'}, status=status.HTTP_400_BAD_REQUEST)
+
+    now = timezone.now()
+    try:
+        with transaction.atomic():
+            verification = (
+                EmailVerification.objects.select_for_update()
+                .filter(email=email)
+                .first()
+            )
+            if verification and now - verification.last_sent_at < VERIFICATION_SEND_COOLDOWN:
+                return Response(
+                    {'error': '请求过于频繁，请稍后再试'},
+                    status=status.HTTP_429_TOO_MANY_REQUESTS,
+                )
+
+            code = f'{secrets.randbelow(1_000_000):06d}'
+            if verification is None:
+                verification = EmailVerification(email=email)
+            verification.code_digest = _verification_digest(email, code)
+            verification.expires_at = now + VERIFICATION_CODE_TTL
+            verification.last_sent_at = now
+            verification.attempts = 0
+            verification.save()
+            send_verification_email(email, code)
+    except EmailConfigurationError:
+        return Response(
+            {'error': '邮件服务暂不可用，请稍后重试'},
+            status=status.HTTP_503_SERVICE_UNAVAILABLE,
+        )
+    except EmailDeliveryError:
+        return Response(
+            {'error': '邮件服务暂不可用，请稍后重试'},
+            status=status.HTTP_503_SERVICE_UNAVAILABLE,
+        )
+    except IntegrityError:
+        return Response(
+            {'error': '验证码发送失败，请稍后重试'},
+            status=status.HTTP_503_SERVICE_UNAVAILABLE,
+        )
+
+    return Response(
+        {'message': '验证码已发送，请查收邮件'},
+        status=status.HTTP_202_ACCEPTED,
+    )
 
 
 def _user_payload(user):
@@ -25,19 +117,81 @@ def _user_payload(user):
 @api_view(['POST'])
 @permission_classes([AllowAny])
 def register(request):
+    if not hasattr(request.data, 'get'):
+        return Response({'error': '请求格式无效'}, status=status.HTTP_400_BAD_REQUEST)
+    username = request.data.get('username')
+    email = _normalize_email(request.data.get('email'))
+    password = request.data.get('password')
+    code = request.data.get('verification_code')
+
+    if not isinstance(username, str) or not username.strip():
+        return Response({'error': '请输入用户名'}, status=status.HTTP_400_BAD_REQUEST)
+    username = username.strip()
+    if len(username) > 150:
+        return Response({'error': '用户名不能超过150个字符'}, status=status.HTTP_400_BAD_REQUEST)
+    if email is None:
+        return Response({'error': '请输入有效的邮箱地址'}, status=status.HTTP_400_BAD_REQUEST)
+    if not isinstance(password, str) or not password:
+        return Response({'error': '请输入密码'}, status=status.HTTP_400_BAD_REQUEST)
+    if not isinstance(code, str) or re.fullmatch(r'[0-9]{6}', code) is None:
+        return Response({'error': '请输入6位邮箱验证码'}, status=status.HTTP_400_BAD_REQUEST)
+
+    candidate = User(username=username, email=email)
     try:
-        username = request.data.get('username')
-        email = request.data.get('email')
-        password = request.data.get('password')
+        validate_password(password, user=candidate)
+    except DjangoValidationError as error:
+        return Response(
+            {'error': ' '.join(error.messages)},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
 
-        if User.objects.filter(username=username).exists():
-            return Response({'error': '用户名已存在'}, status=status.HTTP_400_BAD_REQUEST)
+    if (
+        User.objects.filter(username=username).exists()
+        or User.objects.filter(email__iexact=email).exists()
+    ):
+        return Response({'error': '用户名或邮箱已存在'}, status=status.HTTP_400_BAD_REQUEST)
 
-        user = User.objects.create_user(username=username, email=email, password=password)
-        return Response({'message': '注册成功'}, status=status.HTTP_201_CREATED)
+    now = timezone.now()
+    try:
+        with transaction.atomic():
+            verification = (
+                EmailVerification.objects.select_for_update()
+                .filter(email=email)
+                .first()
+            )
+            if (
+                verification is None
+                or verification.expires_at <= now
+                or verification.attempts >= MAX_VERIFICATION_ATTEMPTS
+            ):
+                if verification and verification.expires_at <= now:
+                    verification.delete()
+                return Response(
+                    {'error': '邮箱验证码无效或已过期'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
 
-    except Exception as e:
-        return Response({'error': str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+            if not hmac.compare_digest(
+                verification.code_digest,
+                _verification_digest(email, code),
+            ):
+                verification.attempts += 1
+                verification.save(update_fields=['attempts'])
+                return Response(
+                    {'error': '邮箱验证码无效或已过期'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            User.objects.create_user(
+                username=username,
+                email=email,
+                password=password,
+            )
+            verification.delete()
+    except IntegrityError:
+        return Response({'error': '用户名或邮箱已存在'}, status=status.HTTP_400_BAD_REQUEST)
+
+    return Response({'message': '注册成功'}, status=status.HTTP_201_CREATED)
 
 
 @api_view(['POST'])
