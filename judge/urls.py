@@ -20,8 +20,9 @@ from . import views
 app_name = 'judge'
 
 urlpatterns = [
-    path('judge/', views.evaluate_code, name='runcode'),
+    path('judge/', views.SubmissionCreateView.as_view(), name='submit-code'),
+    path('judge/evaluate/', views.evaluate_code, name='runcode'),
     path('submissions/', views.SubmissionListView.as_view(), name='submission-list'),
     path('submissions/<int:pk>/', views.SubmissionDetailView.as_view(), name='submission-detail'),
-    path('submit/', views.SubmissionCreateView.as_view(), name='submit-code'),
+    path('submit/', views.SubmissionCreateView.as_view(), name='legacy-submit-code'),
 ]

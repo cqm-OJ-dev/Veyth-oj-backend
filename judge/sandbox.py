@@ -49,6 +49,61 @@ def judge_via_service(language, code, test_cases, time_limit_ms, memory_limit_mb
     except requests.RequestException as e:
         return None, f"judge service unreachable: {str(e)[:200]}"
 
+def judge_single_case(language, code, test_case, time_limit_ms, memory_limit_mb):
+    data, error = judge_via_service(
+        language,
+        code,
+        [test_case],
+        time_limit_ms,
+        memory_limit_mb,
+    )
+    if data is None:
+        return {
+            'status': 'Internal Error',
+            'time_ms': 0,
+            'wall_time_ms': 0,
+            'stdout': '',
+            'stderr': error or 'judge service failed',
+            'returncode': -1,
+        }
+
+    if not isinstance(data, dict):
+        return {
+            'status': 'Internal Error',
+            'time_ms': 0,
+            'wall_time_ms': 0,
+            'stdout': '',
+            'stderr': 'invalid judge service response',
+            'returncode': -1,
+        }
+
+    results = data.get('results')
+    if isinstance(results, list) and results and isinstance(results[0], dict):
+        result = results[0]
+        if data.get('status') == 'Compile Error':
+            result = result.copy()
+            result['status'] = 'Compile Error'
+        return result
+
+    if data.get('status') == 'Compile Error':
+        return {
+            'status': 'Compile Error',
+            'time_ms': 0,
+            'wall_time_ms': 0,
+            'stdout': '',
+            'stderr': '',
+            'returncode': 1,
+        }
+
+    return {
+        'status': 'Internal Error',
+        'time_ms': 0,
+        'wall_time_ms': 0,
+        'stdout': '',
+        'stderr': 'invalid judge service response',
+        'returncode': -1,
+    }
+
 def _normalize_output(s):
     return (s or "").replace("\r\n", "\n").rstrip()
 

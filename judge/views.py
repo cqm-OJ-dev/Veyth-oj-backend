@@ -1,12 +1,14 @@
 from rest_framework import generics, serializers, status, filters
 from rest_framework.response import Response
-from rest_framework.permissions import IsAuthenticatedOrReadOnly, AllowAny
+from rest_framework.permissions import AllowAny
 from rest_framework.exceptions import ValidationError
 from django.conf import settings
+from django.db import transaction
+from django.db.models import F
 from django.shortcuts import get_object_or_404
-from problems.models import Problem, TestCase
+from problems.models import Problem
 from .models import Submission, JudgeResult
-from .sandbox import judge_all
+from .sandbox import judge_all, judge_single_case
 
 def _allowed_langs():
     return getattr(settings, 'JUDGE_ALLOWED_LANGUAGES', ['python', 'cpp', 'java'])
@@ -61,68 +63,88 @@ class SubmissionCreateView(generics.CreateAPIView):
         if len(code) > 100_000:
             raise ValidationError('code too large')
 
-        tc_payload = [
-            {
-                'input': tc.input_data,
-                'expected_output': tc.expected_output,
-            }
-            for tc in tcs
-        ]
-        time_limit_ms = max(tc.get_time_limit() for tc in tcs)
-        memory_limit_mb = max(tc.get_memory_limit() for tc in tcs)
         submission = Submission.objects.create(
             user=request.user if request.user and request.user.is_authenticated else None,
             problem=problem,
             language=language,
             code=code,
-            status='Judging',
-            total_cases=len(tc_payload),
+            status='Pending',
+            total_cases=len(tcs),
             passed_cases=0,
         )
-        result = judge_all(language, code, tc_payload, time_limit_ms, memory_limit_mb)
-        passed = result.get('passed', 0)
-        total = result.get('total', len(tc_payload))
-        overall_status = result.get('status', 'Internal Error')
-        max_time = 0
-        max_mem = 0
-        score = 0
+        submission.status = 'Judging'
+        submission.save(update_fields=['status'])
+
+        overall_status = 'Accepted'
         errors = []
-        for idx, r in enumerate(result.get('results', []), 1):
-            t = r.get('time_ms') or 0
-            wt = r.get('wall_time_ms') or 0
-            if t > max_time:
-                max_time = int(t)
-            jr = JudgeResult.objects.create(
-                submission=submission,
-                case_index=r.get('case', idx),
-                status=r.get('status', 'Internal Error'),
-                time_ms=float(t),
-                wall_time_ms=float(wt),
-                stdout=r.get('stdout', ''),
-                stderr=r.get('stderr', ''),
-                returncode=int(r.get('returncode', 0) or 0),
+        for idx, test_case in enumerate(tcs, 1):
+            memory_limit_mb = min(max(test_case.get_memory_limit(), 17), 2047)
+            result = judge_single_case(
+                language,
+                code,
+                {
+                    'input': test_case.input_data,
+                    'expected_output': test_case.expected_output,
+                },
+                test_case.get_time_limit(),
+                memory_limit_mb,
             )
-            if r.get('status') == 'Accepted':
-                if idx - 1 < len(tcs):
-                    score += tcs[idx - 1].score
-            else:
-                if r.get('stderr'):
-                    errors.append(f"Case {jr.case_index}: {r['status']}")
-                    if len(errors) < 3 and r.get('stderr'):
-                        errors.append(r['stderr'][:200])
+            case_status = result.get('status', 'Internal Error')
+            if case_status not in dict(Submission.STATUS_CHOICES):
+                case_status = 'Internal Error'
+            time_ms = float(result.get('time_ms') or 0)
+            wall_time_ms = float(result.get('wall_time_ms') or 0)
+            memory_kb = max(0, int(result.get('memory_kb') or 0))
+            stderr = str(result.get('stderr') or '')
+            stdout = str(result.get('stdout') or '')
+            returncode = int(result.get('returncode', 0) or 0)
+
+            with transaction.atomic():
+                JudgeResult.objects.create(
+                    submission=submission,
+                    case_index=idx,
+                    status=case_status,
+                    time_ms=time_ms,
+                    wall_time_ms=wall_time_ms,
+                    memory_kb=memory_kb,
+                    stdout=stdout,
+                    stderr=stderr,
+                    returncode=returncode,
+                )
+                submission.passed_cases += int(case_status == 'Accepted')
+                if case_status == 'Accepted':
+                    submission.score += test_case.score
+                if case_status != 'Accepted':
+                    if overall_status == 'Accepted' or case_status == 'Compile Error':
+                        overall_status = case_status
+                    if stderr:
+                        errors.append(f'Case {idx}: {case_status}\n{stderr[:200]}')
+                submission.max_time_ms = max(
+                    submission.max_time_ms,
+                    int(time_ms),
+                )
+                submission.max_memory_mb = max(
+                    submission.max_memory_mb,
+                    (memory_kb + 1023) // 1024,
+                )
+                submission.error_message = '\n'.join(errors)[:2000]
+                submission.save(update_fields=[
+                    'passed_cases',
+                    'score',
+                    'max_time_ms',
+                    'max_memory_mb',
+                    'error_message',
+                ])
+
+            if case_status == 'Compile Error':
+                break
 
         submission.status = overall_status
-        submission.passed_cases = passed
-        submission.total_cases = total
-        submission.score = score
-        submission.max_time_ms = max_time
-        submission.max_memory_mb = max_mem
-        submission.error_message = '\n'.join(errors)[:2000]
-        submission.save(update_fields=['status', 'passed_cases', 'total_cases', 'score', 'max_time_ms', 'max_memory_mb', 'error_message'])
-        problem.submissions += 1
-        if overall_status == 'Accepted':
-            problem.accepted += 1
-        problem.save(update_fields=['submissions', 'accepted'])
+        submission.save(update_fields=['status'])
+        Problem.objects.filter(pk=problem.pk).update(
+            submissions=F('submissions') + 1,
+            accepted=F('accepted') + int(overall_status == 'Accepted'),
+        )
 
         return Response(SubmissionDetailSerializer(submission).data, status=status.HTTP_201_CREATED)
 
@@ -155,7 +177,6 @@ class SubmissionDetailView(generics.RetrieveAPIView):
     permission_classes = [AllowAny]
     lookup_field = 'pk'
 
-import json
 from rest_framework.decorators import api_view, permission_classes
 from django.views.decorators.csrf import csrf_exempt
 
