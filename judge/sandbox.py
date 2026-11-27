@@ -25,7 +25,7 @@ LANG_EXTENSION = {
     'kotlin': 'kt', 'rust': 'rs', 'csharp': 'csx',
 }
 
-def judge_via_service(language, code, test_cases, time_limit_ms, memory_limit_mb):
+def judge_via_service(language, code, test_cases, time_limit_ms, memory_limit_mb, reusecode=None):
     payload = {
         "language": language,
         "code": code,
@@ -36,6 +36,8 @@ def judge_via_service(language, code, test_cases, time_limit_ms, memory_limit_mb
         "time_limit_ms": int(time_limit_ms),
         "memory_limit_mb": int(memory_limit_mb),
     }
+    if reusecode is not None:
+        payload['reusecode'] = str(reusecode)
     try:
         resp = requests.post(
             settings.JUDGE_SERVICE_URL,
@@ -49,13 +51,14 @@ def judge_via_service(language, code, test_cases, time_limit_ms, memory_limit_mb
     except requests.RequestException as e:
         return None, f"judge service unreachable: {str(e)[:200]}"
 
-def judge_single_case(language, code, test_case, time_limit_ms, memory_limit_mb):
+def judge_single_case(language, code, test_case, time_limit_ms, memory_limit_mb, reusecode=None):
     data, error = judge_via_service(
         language,
         code,
         [test_case],
         time_limit_ms,
         memory_limit_mb,
+        reusecode=reusecode if language in ('c', 'cpp') else None,
     )
     if data is None:
         return {
@@ -79,14 +82,15 @@ def judge_single_case(language, code, test_case, time_limit_ms, memory_limit_mb)
 
     results = data.get('results')
     if isinstance(results, list) and results and isinstance(results[0], dict):
-        result = results[0]
+        result = results[0].copy()
         if data.get('status') == 'Compile Error':
-            result = result.copy()
             result['status'] = 'Compile Error'
+        if data.get('reusecode') is not None:
+            result['reusecode'] = str(data['reusecode'])
         return result
 
     if data.get('status') == 'Compile Error':
-        return {
+        result = {
             'status': 'Compile Error',
             'time_ms': 0,
             'wall_time_ms': 0,
@@ -94,6 +98,9 @@ def judge_single_case(language, code, test_case, time_limit_ms, memory_limit_mb)
             'stderr': '',
             'returncode': 1,
         }
+        if data.get('reusecode') is not None:
+            result['reusecode'] = str(data['reusecode'])
+        return result
 
     return {
         'status': 'Internal Error',

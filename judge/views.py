@@ -77,6 +77,7 @@ class SubmissionCreateView(generics.CreateAPIView):
 
         overall_status = 'Accepted'
         errors = []
+        reusecode = None
         for idx, test_case in enumerate(tcs, 1):
             memory_limit_mb = min(max(test_case.get_memory_limit(), 17), 2047)
             result = judge_single_case(
@@ -88,7 +89,12 @@ class SubmissionCreateView(generics.CreateAPIView):
                 },
                 test_case.get_time_limit(),
                 memory_limit_mb,
+                reusecode=reusecode if language in ('c', 'cpp') else None,
             )
+            if language in ('c', 'cpp') and reusecode is None:
+                returned_reusecode = result.get('reusecode')
+                if returned_reusecode is not None:
+                    reusecode = str(returned_reusecode)
             case_status = result.get('status', 'Internal Error')
             if case_status not in dict(Submission.STATUS_CHOICES):
                 case_status = 'Internal Error'

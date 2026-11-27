@@ -36,12 +36,12 @@ class SubmissionJudgingTests(TestCase):
             order=2,
         )
 
-    def _submit(self):
+    def _submit(self, language='python'):
         return self.client.post(
             '/judge/',
             {
                 'problem_id': self.problem.pk,
-                'language': 'python',
+                'language': language,
                 'code': 'print(sum(map(int, input().split())))',
             },
             format='json',
@@ -110,6 +110,28 @@ class SubmissionJudgingTests(TestCase):
         self.assertEqual(submission.case_results.count(), 1)
         self.assertEqual(judge_case.call_count, 1)
 
+    @override_settings(JUDGE_ALLOWED_LANGUAGES=['cpp'])
+    @patch('judge.views.judge_single_case')
+    def test_cpp_submission_reuses_first_response_code(self, judge_case):
+        accepted = {
+            'status': 'Accepted',
+            'time_ms': 5,
+            'wall_time_ms': 8,
+            'stdout': '',
+            'stderr': '',
+            'returncode': 0,
+        }
+        judge_case.side_effect = [
+            dict(accepted, reusecode=12345),
+            dict(accepted, reusecode='a-later-code'),
+        ]
+
+        response = self._submit(language='cpp')
+
+        self.assertEqual(response.status_code, 201)
+        self.assertIsNone(judge_case.call_args_list[0].kwargs['reusecode'])
+        self.assertEqual(judge_case.call_args_list[1].kwargs['reusecode'], '12345')
+
 
 class SingleCaseServiceTests(TestCase):
     @override_settings(JUDGE_SERVICE_URL='https://judge.example/api/v1/judgments/')
@@ -141,3 +163,62 @@ class SingleCaseServiceTests(TestCase):
             'time_limit_ms': 100,
             'memory_limit_mb': 512,
         })
+
+    @override_settings(JUDGE_SERVICE_URL='https://judge.example/api/v1/judgments/')
+    @patch('judge.sandbox.requests.post')
+    def test_cpp_passes_first_response_reusecode_as_string(self, post):
+        first_response = requests.Response()
+        first_response.status_code = 200
+        first_response._content = (
+            b'{"status":"Accepted","reusecode":12345,"results":['
+            b'{"status":"Accepted","time_ms":5,"stdout":"5","stderr":"",'
+            b'"returncode":0,"wall_time_ms":8,"case":1}]}'
+        )
+        second_response = requests.Response()
+        second_response.status_code = 200
+        second_response._content = (
+            b'{"status":"Accepted","reusecode":12345,"results":['
+            b'{"status":"Accepted","time_ms":6,"stdout":"9","stderr":"",'
+            b'"returncode":0,"wall_time_ms":9,"case":1}]}'
+        )
+        post.side_effect = [first_response, second_response]
+        test_case = {'input': '2 3', 'expected_output': '5'}
+
+        first_result = judge_single_case('cpp', 'int main() {}', test_case, 100, 512)
+        second_result = judge_single_case(
+            'cpp',
+            'int main() {}',
+            {'input': '4 5', 'expected_output': '9'},
+            100,
+            512,
+            reusecode=first_result['reusecode'],
+        )
+
+        self.assertEqual(first_result['reusecode'], '12345')
+        self.assertEqual(second_result['status'], 'Accepted')
+        self.assertNotIn('reusecode', post.call_args_list[0].kwargs['json'])
+        self.assertEqual(post.call_args_list[1].kwargs['json']['reusecode'], '12345')
+
+    @override_settings(JUDGE_SERVICE_URL='https://judge.example/api/v1/judgments/')
+    @patch('judge.sandbox.requests.post')
+    def test_non_cpp_languages_do_not_send_reusecode(self, post):
+        response = requests.Response()
+        response.status_code = 200
+        response._content = (
+            b'{"status":"Accepted","reusecode":"ignored","results":['
+            b'{"status":"Accepted","time_ms":5,"stdout":"5","stderr":"",'
+            b'"returncode":0,"wall_time_ms":8,"case":1}]}'
+        )
+        post.return_value = response
+
+        result = judge_single_case(
+            'python',
+            'print(5)',
+            {'input': '', 'expected_output': '5'},
+            100,
+            512,
+            reusecode='must-not-be-sent',
+        )
+
+        self.assertEqual(result['status'], 'Accepted')
+        self.assertNotIn('reusecode', post.call_args.kwargs['json'])
