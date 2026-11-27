@@ -1,17 +1,46 @@
+from io import BytesIO
+import tempfile
+import zipfile
 from unittest.mock import patch
 
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase, override_settings
 from rest_framework.test import APIClient
 import requests
 
-from problems.models import Problem, TestCase as ProblemTestCase
+from problems.models import Problem, ProblemTestCaseSet, TestCase as LegacyTestCase
 from .models import Submission
 from .sandbox import judge_single_case
+
+
+def make_test_case_archive():
+    buffer = BytesIO()
+    with zipfile.ZipFile(buffer, 'w') as archive:
+        archive.writestr('1.in', '2 3')
+        archive.writestr('1.out', '5')
+        archive.writestr('2.in', '4 5')
+        archive.writestr('2.out', '9')
+        archive.writestr(
+            'manifest.json',
+            '[{"time_limit_ms":200,"memory_limit_mb":20,"score":2},'
+            '{"score":3}]',
+        )
+    return SimpleUploadedFile(
+        'testcases.zip',
+        buffer.getvalue(),
+        content_type='application/zip',
+    )
 
 
 @override_settings(JUDGE_ALLOWED_LANGUAGES=['python'])
 class SubmissionJudgingTests(TestCase):
     def setUp(self):
+        self.media_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.media_dir.cleanup)
+        media_settings = override_settings(MEDIA_ROOT=self.media_dir.name)
+        media_settings.enable()
+        self.addCleanup(media_settings.disable)
+
         self.client = APIClient()
         self.problem = Problem.objects.create(
             title='Sum',
@@ -19,21 +48,9 @@ class SubmissionJudgingTests(TestCase):
             time_limit_ms=1000,
             memory_limit_mb=256,
         )
-        ProblemTestCase.objects.create(
+        ProblemTestCaseSet.objects.create(
             problem=self.problem,
-            input_data='2 3',
-            expected_output='5',
-            time_limit_ms=200,
-            memory_limit_mb=20,
-            score=2,
-            order=1,
-        )
-        ProblemTestCase.objects.create(
-            problem=self.problem,
-            input_data='4 5',
-            expected_output='9',
-            score=3,
-            order=2,
+            test_case_file=make_test_case_archive(),
         )
 
     def _submit(self, language='python'):
@@ -108,6 +125,40 @@ class SubmissionJudgingTests(TestCase):
         self.assertEqual(submission.status, 'Compile Error')
         self.assertEqual(submission.total_cases, 2)
         self.assertEqual(submission.case_results.count(), 1)
+        self.assertEqual(judge_case.call_count, 1)
+
+    @patch('judge.views.judge_single_case')
+    def test_existing_individual_test_cases_remain_supported(self, judge_case):
+        test_case_set = ProblemTestCaseSet.objects.get(problem=self.problem)
+        test_case_set.test_case_file.delete(save=True)
+        test_case_set.delete()
+        LegacyTestCase.objects.create(
+            problem=self.problem,
+            input_data='2 3',
+            expected_output='5',
+            time_limit_ms=200,
+            memory_limit_mb=20,
+            score=2,
+            order=1,
+        )
+        judge_case.return_value = {
+            'status': 'Accepted',
+            'time_ms': 5,
+            'wall_time_ms': 8,
+            'stdout': '5',
+            'stderr': '',
+            'returncode': 0,
+        }
+
+        response = self._submit()
+
+        self.assertEqual(response.status_code, 201)
+        self.assertFalse(ProblemTestCaseSet.objects.filter(problem=self.problem).exists())
+        self.assertEqual(judge_case.call_args.args[2], {
+            'input': '2 3',
+            'expected_output': '5',
+        })
+        self.assertEqual(judge_case.call_args.args[3:], (200, 20))
         self.assertEqual(judge_case.call_count, 1)
 
     @override_settings(JUDGE_ALLOWED_LANGUAGES=['cpp'])

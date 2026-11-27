@@ -6,7 +6,8 @@ from django.conf import settings
 from django.db import transaction
 from django.db.models import F
 from django.shortcuts import get_object_or_404
-from problems.models import Problem
+from problems.models import Problem, ProblemTestCaseSet
+from problems.testcase_files import read_test_case_archive
 from .models import Submission, JudgeResult
 from .sandbox import judge_all, judge_single_case
 
@@ -44,6 +45,32 @@ class SubmissionDetailSerializer(SubmissionSerializer):
     class Meta(SubmissionSerializer.Meta):
         fields = SubmissionSerializer.Meta.fields + ['code', 'error_message', 'case_results']
 
+
+def _get_problem_test_cases(problem):
+    test_case_set = ProblemTestCaseSet.objects.filter(problem=problem).first()
+    if test_case_set and test_case_set.test_case_file:
+        try:
+            with test_case_set.test_case_file.open('rb') as archive_file:
+                return read_test_case_archive(archive_file)
+        except ValueError as error:
+            raise ValidationError(f'invalid problem test case archive: {error}') from error
+
+    return [
+        {
+            'input_data': case.input_data,
+            'expected_output': case.expected_output,
+            'time_limit_ms': case.time_limit_ms,
+            'memory_limit_mb': case.memory_limit_mb,
+            'score': case.score,
+        }
+        for case in problem.test_cases.all().order_by('order')
+    ]
+
+
+def _test_case_limit(test_case, field, problem_default):
+    return test_case.get(field) or problem_default
+
+
 class SubmissionCreateView(generics.CreateAPIView):
     serializer_class = SubmissionCreateSerializer
     permission_classes = [AllowAny]
@@ -54,7 +81,7 @@ class SubmissionCreateView(generics.CreateAPIView):
         data = ser.validated_data
 
         problem = get_object_or_404(Problem, pk=data['problem_id'])
-        tcs = list(problem.test_cases.all().order_by('order'))
+        tcs = _get_problem_test_cases(problem)
         if not tcs:
             raise ValidationError('problem has no test cases')
 
@@ -79,15 +106,18 @@ class SubmissionCreateView(generics.CreateAPIView):
         errors = []
         reusecode = None
         for idx, test_case in enumerate(tcs, 1):
-            memory_limit_mb = min(max(test_case.get_memory_limit(), 17), 2047)
+            memory_limit_mb = min(max(
+                _test_case_limit(test_case, 'memory_limit_mb', problem.memory_limit_mb),
+                17,
+            ), 2047)
             result = judge_single_case(
                 language,
                 code,
                 {
-                    'input': test_case.input_data,
-                    'expected_output': test_case.expected_output,
+                    'input': test_case['input_data'],
+                    'expected_output': test_case['expected_output'],
                 },
-                test_case.get_time_limit(),
+                _test_case_limit(test_case, 'time_limit_ms', problem.time_limit_ms),
                 memory_limit_mb,
                 reusecode=reusecode if language in ('c', 'cpp') else None,
             )
@@ -119,7 +149,7 @@ class SubmissionCreateView(generics.CreateAPIView):
                 )
                 submission.passed_cases += int(case_status == 'Accepted')
                 if case_status == 'Accepted':
-                    submission.score += test_case.score
+                    submission.score += test_case.get('score', 10)
                 if case_status != 'Accepted':
                     if overall_status == 'Accepted' or case_status == 'Compile Error':
                         overall_status = case_status

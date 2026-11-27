@@ -1,4 +1,6 @@
+from django.db.models.signals import post_delete
 from django.db import models
+from django.dispatch import receiver
 
 class Problem(models.Model):
     DIFFICULTY_CHOICES = [
@@ -59,3 +61,30 @@ class TestCase(models.Model):
 
     def get_memory_limit(self):
         return self.memory_limit_mb or self.problem.memory_limit_mb
+
+
+class ProblemTestCaseSet(models.Model):
+    problem = models.OneToOneField(
+        Problem,
+        on_delete=models.CASCADE,
+        related_name='test_case_set',
+    )
+    test_case_file = models.FileField(
+        upload_to='problem_testcases/',
+        help_text='ZIP：1.in/1.out、2.in/2.out 配对，可选 manifest.json 配置分值和限制。',
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = '题目测试点集合'
+        verbose_name_plural = '题目测试点集合'
+
+    def __str__(self):
+        return f'{self.problem.title} - {self.test_case_file.name}'
+
+
+@receiver(post_delete, sender=ProblemTestCaseSet)
+def delete_test_case_archive(sender, instance, **kwargs):
+    if instance.test_case_file:
+        instance.test_case_file.delete(save=False)
