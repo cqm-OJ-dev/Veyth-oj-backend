@@ -64,7 +64,7 @@ class SubmissionJudgingTests(TestCase):
             format='json',
         )
 
-    @patch('judge.views.judge_single_case')
+    @patch('judge.evaluation.judge_single_case')
     def test_judges_and_persists_each_test_case_separately(self, judge_case):
         judge_case.side_effect = [
             {
@@ -107,7 +107,7 @@ class SubmissionJudgingTests(TestCase):
             'expected_output': '9',
         })
 
-    @patch('judge.views.judge_single_case')
+    @patch('judge.evaluation.judge_single_case')
     def test_compile_error_is_saved_and_stops_remaining_cases(self, judge_case):
         judge_case.return_value = {
             'status': 'Compile Error',
@@ -127,7 +127,7 @@ class SubmissionJudgingTests(TestCase):
         self.assertEqual(submission.case_results.count(), 1)
         self.assertEqual(judge_case.call_count, 1)
 
-    @patch('judge.views.judge_single_case')
+    @patch('judge.evaluation.judge_single_case')
     def test_existing_individual_test_cases_remain_supported(self, judge_case):
         test_case_set = ProblemTestCaseSet.objects.get(problem=self.problem)
         test_case_set.test_case_file.delete(save=True)
@@ -162,7 +162,7 @@ class SubmissionJudgingTests(TestCase):
         self.assertEqual(judge_case.call_count, 1)
 
     @override_settings(JUDGE_ALLOWED_LANGUAGES=['cpp'])
-    @patch('judge.views.judge_single_case')
+    @patch('judge.evaluation.judge_single_case')
     def test_cpp_submission_reuses_first_response_code(self, judge_case):
         accepted = {
             'status': 'Accepted',

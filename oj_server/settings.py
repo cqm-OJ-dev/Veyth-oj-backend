@@ -52,6 +52,7 @@ INSTALLED_APPS = [
     'system',
     'problems',
     'judge',
+    'contest',
 ]
 
 MIDDLEWARE = [

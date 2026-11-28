@@ -22,6 +22,7 @@ urlpatterns = [
     path('api/', include('user.urls')),
     path('admin/', admin.site.urls),
     path('', include('judge.urls')),
+    path('contest/', include('contest.urls')),
     path('problems/', include('problems.urls')),
     path('tests/', include('test_connect.urls')),
 ]
