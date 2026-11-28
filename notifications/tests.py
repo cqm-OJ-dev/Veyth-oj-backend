@@ -1,6 +1,7 @@
 from django.contrib.auth import get_user_model
 from django.test import TestCase
 from rest_framework.test import APIClient
+from rest_framework_simplejwt.tokens import AccessToken
 
 from .models import Notification, NotificationRecipient
 
@@ -22,6 +23,21 @@ class NotificationApiTests(TestCase):
             password='Bob-pass-123!',
         )
         self.client = APIClient()
+
+    def test_bearer_and_token_authorization_headers_are_accepted(self):
+        access = str(AccessToken.for_user(self.user))
+
+        bearer_response = self.client.get(
+            '/notifications/',
+            HTTP_AUTHORIZATION=f'Bearer {access}',
+        )
+        token_response = self.client.get(
+            '/notifications/',
+            HTTP_AUTHORIZATION=f'Token {access}',
+        )
+
+        self.assertEqual(bearer_response.status_code, 200)
+        self.assertEqual(token_response.status_code, 200)
 
     def test_staff_can_send_one_notification_to_multiple_users(self):
         self.client.force_authenticate(self.admin)

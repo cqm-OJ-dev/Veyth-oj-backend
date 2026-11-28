@@ -210,11 +210,11 @@ REST_FRAMEWORK = {
     'PAGE_SIZE': 20,
 }
 
-# JWT 配置：AUTH_HEADER_TYPES 设为 Token，与前端 judgeService.js 的 `Authorization: Token <jwt>` 对齐
+# JWT 配置：同时兼容标准 Bearer 和项目已有的 Token 前缀
 SIMPLE_JWT = {
     'ACCESS_TOKEN_LIFETIME': timedelta(hours=2),
     'REFRESH_TOKEN_LIFETIME': timedelta(days=7),
-    'AUTH_HEADER_TYPES': ('Token',),
+    'AUTH_HEADER_TYPES': ('Bearer', 'Token'),
 }
 
 # GitHub OAuth 配置：生产环境通过环境变量注入
