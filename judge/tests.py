@@ -273,3 +273,49 @@ class SingleCaseServiceTests(TestCase):
 
         self.assertEqual(result['status'], 'Accepted')
         self.assertNotIn('reusecode', post.call_args.kwargs['json'])
+
+    @override_settings(JUDGE_SERVICE_URL='https://judge.example/api/v1/judgments/')
+    @patch('judge.sandbox.requests.post')
+    def test_internal_error_uses_service_diagnostic_when_stderr_is_missing(self, post):
+        response = requests.Response()
+        response.status_code = 200
+        response._content = (
+            b'{"status":"Internal Error","error":"worker initialization failed",'
+            b'"results":[{"status":"Internal Error","stdout":"","stderr":"",'
+            b'"returncode":-1,"time_ms":0,"wall_time_ms":0}]}'
+        )
+        post.return_value = response
+
+        result = judge_single_case(
+            'cpp',
+            'int main() {}',
+            {'input': '2 3', 'expected_output': '5'},
+            100,
+            512,
+        )
+
+        self.assertEqual(result['status'], 'Internal Error')
+        self.assertEqual(result['stderr'], 'worker initialization failed')
+
+    @override_settings(JUDGE_SERVICE_URL='https://judge.example/api/v1/judgments/')
+    @patch('judge.sandbox.requests.post')
+    def test_internal_error_without_diagnostic_has_explicit_fallback(self, post):
+        response = requests.Response()
+        response.status_code = 200
+        response._content = (
+            b'{"status":"Internal Error","results":['
+            b'{"status":"Internal Error","stdout":"","stderr":"",'
+            b'"returncode":-1,"time_ms":0,"wall_time_ms":0}]}'
+        )
+        post.return_value = response
+
+        result = judge_single_case(
+            'cpp',
+            'int main() {}',
+            {'input': '2 3', 'expected_output': '5'},
+            100,
+            512,
+        )
+
+        self.assertEqual(result['status'], 'Internal Error')
+        self.assertIn('without diagnostic details', result['stderr'])

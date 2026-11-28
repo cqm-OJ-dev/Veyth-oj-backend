@@ -25,6 +25,18 @@ LANG_EXTENSION = {
     'kotlin': 'kt', 'rust': 'rs', 'csharp': 'csx',
 }
 
+
+def _service_error_message(data, result=None):
+    for source in (result, data):
+        if not isinstance(source, dict):
+            continue
+        for field in ('stderr', 'error', 'message', 'detail'):
+            value = source.get(field)
+            if value:
+                return str(value)
+    return 'judge service returned Internal Error without diagnostic details'
+
+
 def judge_via_service(language, code, test_cases, time_limit_ms, memory_limit_mb, reusecode=None):
     payload = {
         "language": language,
@@ -85,9 +97,21 @@ def judge_single_case(language, code, test_case, time_limit_ms, memory_limit_mb,
         result = results[0].copy()
         if data.get('status') == 'Compile Error':
             result['status'] = 'Compile Error'
+        if result.get('status') == 'Internal Error' and not result.get('stderr'):
+            result['stderr'] = _service_error_message(data, result)
         if data.get('reusecode') is not None:
             result['reusecode'] = str(data['reusecode'])
         return result
+
+    if data.get('status') == 'Internal Error':
+        return {
+            'status': 'Internal Error',
+            'time_ms': 0,
+            'wall_time_ms': 0,
+            'stdout': '',
+            'stderr': _service_error_message(data),
+            'returncode': -1,
+        }
 
     if data.get('status') == 'Compile Error':
         result = {
@@ -107,7 +131,7 @@ def judge_single_case(language, code, test_case, time_limit_ms, memory_limit_mb,
         'time_ms': 0,
         'wall_time_ms': 0,
         'stdout': '',
-        'stderr': 'invalid judge service response',
+        'stderr': _service_error_message(data) if data.get('status') else 'invalid judge service response',
         'returncode': -1,
     }
 
