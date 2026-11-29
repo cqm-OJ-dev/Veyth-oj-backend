@@ -16,6 +16,7 @@ Including another URLconf
 """
 from django.contrib import admin
 from django.urls import path, include
+from search.views import SearchView
 
 
 urlpatterns = [
@@ -26,4 +27,6 @@ urlpatterns = [
     path('notifications/', include('notifications.urls')),
     path('problems/', include('problems.urls')),
     path('tests/', include('test_connect.urls')),
+    path('search', SearchView.as_view(), name='search'),
+    path('search/', SearchView.as_view(), name='search-slash'),
 ]
