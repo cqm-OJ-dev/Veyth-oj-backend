@@ -24,3 +24,41 @@ class User(AbstractUser):
     class Meta:
         verbose_name = '用户'
         verbose_name_plural = '用户'
+
+
+class UserSettings(models.Model):
+    THEME_CHOICES = [
+        ('system', '跟随系统'),
+        ('light', '浅色'),
+        ('dark', '深色'),
+    ]
+    LANGUAGE_CHOICES = [
+        ('zh-hans', '简体中文'),
+        ('en', 'English'),
+    ]
+
+    user = models.OneToOneField(
+        User,
+        on_delete=models.CASCADE,
+        related_name='settings',
+    )
+    theme = models.CharField(
+        '界面主题',
+        max_length=10,
+        choices=THEME_CHOICES,
+        default='system',
+    )
+    language = models.CharField(
+        '界面语言',
+        max_length=10,
+        choices=LANGUAGE_CHOICES,
+        default='zh-hans',
+    )
+    updated_at = models.DateTimeField('更新时间', auto_now=True)
+
+    class Meta:
+        verbose_name = '用户设置'
+        verbose_name_plural = '用户设置'
+
+    def __str__(self):
+        return f'{self.user.username} 的设置'

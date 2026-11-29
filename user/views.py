@@ -2,12 +2,57 @@ import requests
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.response import Response
 from rest_framework import status
+from rest_framework import generics, serializers
 from django.contrib.auth import get_user_model, authenticate
-from rest_framework.permissions import AllowAny
+from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework_simplejwt.tokens import RefreshToken
 from django.conf import settings
+from .models import UserSettings
 
 User = get_user_model()
+
+
+class UserProfileSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = User
+        fields = [
+            'id',
+            'username',
+            'email',
+            'nickname',
+            'avatar',
+            'bio',
+            'school',
+            'organization',
+            'country',
+        ]
+        read_only_fields = ['id', 'username', 'email']
+
+
+class UserSettingsSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = UserSettings
+        fields = ['theme', 'language', 'updated_at']
+        read_only_fields = ['updated_at']
+
+
+class CurrentUserProfileView(generics.RetrieveUpdateAPIView):
+    serializer_class = UserProfileSerializer
+    permission_classes = [IsAuthenticated]
+
+    def get_object(self):
+        return self.request.user
+
+
+class CurrentUserSettingsView(generics.RetrieveUpdateAPIView):
+    serializer_class = UserSettingsSerializer
+    permission_classes = [IsAuthenticated]
+
+    def get_object(self):
+        settings_obj, _ = UserSettings.objects.get_or_create(
+            user=self.request.user,
+        )
+        return settings_obj
 
 
 def _user_payload(user):
