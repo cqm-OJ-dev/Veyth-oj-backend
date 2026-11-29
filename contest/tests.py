@@ -62,6 +62,41 @@ class ContestApiTests(TestCase):
             ).exists()
         )
 
+    def test_current_user_can_list_only_their_contest_registrations(self):
+        other_user = get_user_model().objects.create_user(
+            username='another-contestant',
+            password='Strong-pass-456!',
+        )
+        ContestRegistration.objects.create(
+            contest=self.contest,
+            user=self.user,
+        )
+        other_contest = Contest.objects.create(
+            title='Other contest',
+            description='Another event',
+            start_time=self.contest.start_time,
+            end_time=self.contest.end_time,
+            is_public=False,
+        )
+        ContestRegistration.objects.create(
+            contest=other_contest,
+            user=other_user,
+        )
+
+        unauthenticated = self.client.get('/contest/my-registrations/')
+        self.assertEqual(unauthenticated.status_code, 401)
+
+        self.client.force_authenticate(self.user)
+        response = self.client.get('/contest/my-registrations/')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['count'], 1)
+        registration = response.data['results'][0]
+        self.assertEqual(registration['contest_id'], self.contest.id)
+        self.assertEqual(registration['contest_title'], self.contest.title)
+        self.assertEqual(registration['contest_status'], 'Running')
+        self.assertNotEqual(registration['contest_id'], other_contest.id)
+
     @patch('contest.views.evaluate_submission')
     def test_contest_submit_requires_registration_and_creates_link(self, evaluate):
         def finish(submission):

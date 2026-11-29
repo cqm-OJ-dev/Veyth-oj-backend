@@ -33,8 +33,30 @@
 |---|---|---|---|
 | `POST` | `/contest/<contest_id>/register/` | 登录用户 | 报名比赛 |
 | `DELETE` | `/contest/<contest_id>/register/` | 登录用户 | 取消报名 |
+| `GET` | `/contest/my-registrations/` | 登录用户 | 获取当前用户的比赛报名信息 |
 
 报名成功：`201 {"message":"报名成功","registered":true}`。
+
+获取我的报名列表成功时返回分页结构，每项包含报名 ID、比赛 ID/标题、比赛状态、比赛开始和结束时间以及报名时间。该接口只返回认证用户自己的报名（包括其报名的非公开比赛）：
+
+```json
+{
+  "count": 1,
+  "next": null,
+  "previous": null,
+  "results": [
+    {
+      "id": 8,
+      "contest_id": 12,
+      "contest_title": "周赛",
+      "contest_status": "Running",
+      "start_time": "2026-12-01T10:00:00Z",
+      "end_time": "2026-12-01T12:00:00Z",
+      "created_at": "2026-12-01T09:30:00Z"
+    }
+  ]
+}
+```
 
 ## 比赛题目
 

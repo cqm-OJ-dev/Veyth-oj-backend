@@ -6,6 +6,7 @@ from .views import (
     ContestProblemListView,
     ContestProblemManageView,
     ContestRegistrationView,
+    CurrentUserContestRegistrationsView,
     ContestStandingView,
     ContestSubmissionListView,
     ContestSubmissionDetailView,
@@ -17,6 +18,11 @@ app_name = 'contest'
 urlpatterns = [
     path('', ContestListCreateView.as_view(), name='contest-list'),
     path('<int:pk>/', ContestDetailView.as_view(), name='contest-detail'),
+    path(
+        'my-registrations/',
+        CurrentUserContestRegistrationsView.as_view(),
+        name='my-registrations',
+    ),
     path('<int:pk>/register/', ContestRegistrationView.as_view(), name='contest-register'),
     path('<int:pk>/problems/', ContestProblemListView.as_view(), name='contest-problems'),
     path('<int:pk>/problems/manage/', ContestProblemManageView.as_view(), name='contest-problems-manage'),

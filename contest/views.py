@@ -125,6 +125,37 @@ class ContestRegistrationView(APIView):
         return Response({'message': '已取消报名', 'registered': False})
 
 
+class ContestRegistrationSerializer(serializers.ModelSerializer):
+    contest_id = serializers.IntegerField(source='contest.id', read_only=True)
+    contest_title = serializers.CharField(source='contest.title', read_only=True)
+    contest_status = serializers.CharField(source='contest.status', read_only=True)
+    start_time = serializers.DateTimeField(source='contest.start_time', read_only=True)
+    end_time = serializers.DateTimeField(source='contest.end_time', read_only=True)
+
+    class Meta:
+        model = ContestRegistration
+        fields = [
+            'id',
+            'contest_id',
+            'contest_title',
+            'contest_status',
+            'start_time',
+            'end_time',
+            'created_at',
+        ]
+        read_only_fields = fields
+
+
+class CurrentUserContestRegistrationsView(generics.ListAPIView):
+    serializer_class = ContestRegistrationSerializer
+    permission_classes = [IsAuthenticated]
+
+    def get_queryset(self):
+        return ContestRegistration.objects.filter(
+            user=self.request.user,
+        ).select_related('contest')
+
+
 class ContestSubmitSerializer(serializers.Serializer):
     problem_id = serializers.IntegerField()
     language = serializers.ChoiceField(
