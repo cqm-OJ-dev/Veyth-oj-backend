@@ -2,9 +2,11 @@ from io import BytesIO
 import tempfile
 import zipfile
 from django.contrib import admin
+from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import IntegrityError, transaction
-from django.test import TestCase, override_settings
+from django.test import Client, TestCase, override_settings
+from django.urls import reverse
 
 from .admin import ProblemTestCaseSetForm
 from .models import Problem, ProblemTestCaseSet
@@ -97,3 +99,52 @@ class ProblemTestCaseSetTests(TestCase):
 
         self.problem.delete()
         self.assertFalse(stored_file.storage.exists(stored_file.name))
+
+    def test_test_case_archive_download_is_available_only_to_admin_users(self):
+        test_case_set = ProblemTestCaseSet.objects.create(
+            problem=self.problem,
+            test_case_file=make_archive([
+                ('1.in', '2 3'),
+                ('1.out', '5'),
+            ]),
+        )
+        url = reverse(
+            'admin:problems_problemtestcaseset_download',
+            args=[test_case_set.pk],
+        )
+        client = Client()
+
+        anonymous_response = client.get(url)
+        self.assertEqual(anonymous_response.status_code, 302)
+
+        staff_user = get_user_model().objects.create_user(
+            username='archive-staff',
+            email='staff@example.com',
+            password='Strong-pass-123!',
+            is_staff=True,
+        )
+        client.force_login(staff_user)
+        forbidden_response = client.get(url)
+        self.assertEqual(forbidden_response.status_code, 403)
+
+        admin_user = get_user_model().objects.create_superuser(
+            username='archive-admin',
+            email='admin@example.com',
+            password='Strong-pass-123!',
+        )
+        client.force_login(admin_user)
+        changelist = client.get(
+            reverse('admin:problems_problemtestcaseset_changelist'),
+        )
+        self.assertEqual(changelist.status_code, 200)
+        self.assertContains(changelist, url)
+        response = client.get(url)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn('zip', response['Content-Type'])
+        self.assertIn('attachment;', response['Content-Disposition'])
+        archive_content = b''.join(response.streaming_content)
+        response.close()
+        with zipfile.ZipFile(BytesIO(archive_content)) as archive:
+            self.assertEqual(archive.read('1.in'), b'2 3')
+            self.assertEqual(archive.read('1.out'), b'5')
