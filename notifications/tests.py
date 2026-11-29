@@ -1,7 +1,6 @@
 from django.contrib.auth import get_user_model
 from django.test import TestCase
 from rest_framework.test import APIClient
-from rest_framework_simplejwt.tokens import AccessToken
 
 from .models import Notification, NotificationRecipient
 
@@ -25,7 +24,13 @@ class NotificationApiTests(TestCase):
         self.client = APIClient()
 
     def test_bearer_and_token_authorization_headers_are_accepted(self):
-        access = str(AccessToken.for_user(self.user))
+        token_response = self.client.post(
+            '/api/auth/login/',
+            {'username': 'alice', 'password': 'Alice-pass-123!'},
+            format='json',
+        )
+        self.assertEqual(token_response.status_code, 200)
+        access = token_response.data['access']
 
         bearer_response = self.client.get(
             '/notifications/',

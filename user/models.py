@@ -1,3 +1,5 @@
+import uuid
+
 from django.contrib.auth.models import AbstractUser
 from django.db import models
 
@@ -62,3 +64,30 @@ class UserSettings(models.Model):
 
     def __str__(self):
         return f'{self.user.username} 的设置'
+
+
+class UserLoginSession(models.Model):
+    session_id = models.UUIDField(
+        primary_key=True,
+        default=uuid.uuid4,
+        editable=False,
+    )
+    user = models.ForeignKey(
+        User,
+        on_delete=models.CASCADE,
+        related_name='login_sessions',
+    )
+    created_at = models.DateTimeField('登录时间', auto_now_add=True)
+    expires_at = models.DateTimeField('过期时间')
+    revoked_at = models.DateTimeField('注销时间', null=True, blank=True)
+
+    class Meta:
+        verbose_name = '用户登录会话'
+        verbose_name_plural = '用户登录会话'
+        ordering = ['-created_at']
+        indexes = [
+            models.Index(fields=('user', 'revoked_at', 'expires_at')),
+        ]
+
+    def __str__(self):
+        return f'{self.user.username} - {self.session_id}'

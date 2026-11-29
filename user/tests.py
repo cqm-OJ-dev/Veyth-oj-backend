@@ -1,8 +1,9 @@
 from django.contrib.auth import get_user_model
-from django.test import TestCase
+from django.test import Client, TestCase
+from django.urls import reverse
 from rest_framework.test import APIClient
 
-from .models import UserSettings
+from .models import UserLoginSession, UserSettings
 
 
 class UserProfileAndSettingsApiTests(TestCase):
@@ -83,3 +84,70 @@ class UserProfileAndSettingsApiTests(TestCase):
         settings_obj = UserSettings.objects.get(user=self.user)
         self.assertEqual(settings_obj.theme, 'system')
         self.assertEqual(settings_obj.language, 'zh-hans')
+
+    def test_admin_can_revoke_selected_users_sessions(self):
+        other_user = get_user_model().objects.create_user(
+            username='other-session-user',
+            password='Strong-pass-456!',
+        )
+        login = self.client.post(
+            '/api/auth/login/',
+            {'username': 'profile-user', 'password': 'Strong-pass-123!'},
+            format='json',
+        )
+        other_login = self.client.post(
+            '/api/auth/login/',
+            {'username': 'other-session-user', 'password': 'Strong-pass-456!'},
+            format='json',
+        )
+        self.assertEqual(login.status_code, 200)
+        self.assertEqual(other_login.status_code, 200)
+        self.assertEqual(UserLoginSession.objects.filter(user=self.user).count(), 1)
+
+        user_client = APIClient()
+        user_client.credentials(
+            HTTP_AUTHORIZATION=f'Bearer {login.data["access"]}',
+        )
+        self.assertEqual(user_client.get('/api/me/profile/').status_code, 200)
+
+        admin_user = get_user_model().objects.create_superuser(
+            username='session-admin',
+            email='admin@example.com',
+            password='Strong-pass-789!',
+        )
+        admin_client = Client()
+        admin_client.force_login(admin_user)
+        response = admin_client.post(
+            reverse('admin:user_user_changelist'),
+            {
+                'action': 'revoke_login_sessions',
+                '_selected_action': [str(self.user.pk)],
+            },
+        )
+
+        self.assertEqual(response.status_code, 302)
+        user_client.logout()
+        user_client.credentials(
+            HTTP_AUTHORIZATION=f'Bearer {login.data["access"]}',
+        )
+        self.assertEqual(user_client.get('/api/me/profile/').status_code, 401)
+
+        other_client = APIClient()
+        other_client.credentials(
+            HTTP_AUTHORIZATION=f'Bearer {other_login.data["access"]}',
+        )
+        self.assertEqual(other_client.get('/api/me/profile/').status_code, 200)
+        self.assertEqual(
+            UserLoginSession.objects.filter(
+                user=self.user,
+                revoked_at__isnull=True,
+            ).count(),
+            0,
+        )
+        self.assertEqual(
+            UserLoginSession.objects.filter(
+                user=other_user,
+                revoked_at__isnull=True,
+            ).count(),
+            1,
+        )

@@ -1,13 +1,17 @@
 import requests
+
+from django.conf import settings
+from django.utils import timezone
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.response import Response
 from rest_framework import status
 from rest_framework import generics, serializers
 from django.contrib.auth import get_user_model, authenticate
 from rest_framework.permissions import AllowAny, IsAuthenticated
+from rest_framework_simplejwt.settings import api_settings
 from rest_framework_simplejwt.tokens import RefreshToken
-from django.conf import settings
-from .models import UserSettings
+
+from .models import UserLoginSession, UserSettings
 
 User = get_user_model()
 
@@ -55,6 +59,19 @@ class CurrentUserSettingsView(generics.RetrieveUpdateAPIView):
         return settings_obj
 
 
+def _create_login_tokens(user):
+    refresh = RefreshToken.for_user(user)
+    session = UserLoginSession.objects.create(
+        user=user,
+        expires_at=timezone.now() + api_settings.REFRESH_TOKEN_LIFETIME,
+    )
+    refresh['sid'] = str(session.session_id)
+    return {
+        'access': str(refresh.access_token),
+        'refresh': str(refresh),
+    }
+
+
 def _user_payload(user):
     """构造返回给前端的用户信息"""
     return {
@@ -93,10 +110,8 @@ def login(request):
 
     user = authenticate(username=username, password=password)
     if user is not None:
-        refresh = RefreshToken.for_user(user)
         return Response({
-            'access': str(refresh.access_token),
-            'refresh': str(refresh),
+            **_create_login_tokens(user),
             'user': _user_payload(user),
         }, status=status.HTTP_200_OK)
     else:
@@ -193,9 +208,7 @@ def github_callback(request):
         user.save()
 
     # 5. 生成 JWT 返回
-    refresh = RefreshToken.for_user(user)
     return Response({
-        'access': str(refresh.access_token),
-        'refresh': str(refresh),
+        **_create_login_tokens(user),
         'user': _user_payload(user),
     }, status=status.HTTP_200_OK)
