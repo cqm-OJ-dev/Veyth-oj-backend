@@ -25,6 +25,7 @@ urlpatterns = [
     path('', include('judge.urls')),
     path('contest/', include('contest.urls')),
     path('notifications/', include('notifications.urls')),
+    path('messages/', include('message.urls')),
     path('problems/', include('problems.urls')),
     path('tests/', include('test_connect.urls')),
     path('search', SearchView.as_view(), name='search'),
