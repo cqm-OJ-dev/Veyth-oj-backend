@@ -31,6 +31,7 @@ class UserAdmin(DefaultUserAdmin):
         }),
     )
     list_display = (
+        'id',
         'username',
         'email',
         'nickname',

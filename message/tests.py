@@ -28,7 +28,7 @@ class DirectMessageApiTests(TestCase):
         self.client.force_authenticate(self.alice)
         first = self.client.post(
             '/messages/send/',
-            {'recipient_id': self.bob.id, 'body': 'Hello Bob'},
+            {'recipient_username': 'bob', 'body': 'Hello Bob'},
             format='json',
         )
         second = self.client.post(
@@ -42,6 +42,7 @@ class DirectMessageApiTests(TestCase):
         self.assertEqual(Conversation.objects.count(), 1)
         self.assertEqual(Message.objects.count(), 2)
         self.assertEqual(first.data['sender_username'], 'alice')
+        self.assertEqual(first.data['conversation_id'], second.data['conversation_id'])
 
     def test_conversation_messages_and_unread_counts_are_private_and_readable(self):
         self.client.force_authenticate(self.alice)
@@ -111,8 +112,30 @@ class DirectMessageApiTests(TestCase):
             {'recipient_id': self.bob.id, 'body': '   '},
             format='json',
         )
+        missing_recipient_selector = self.client.post(
+            '/messages/send/',
+            {'body': 'Hi'},
+            format='json',
+        )
+        conflicting_recipient_selectors = self.client.post(
+            '/messages/send/',
+            {
+                'recipient_id': self.bob.id,
+                'recipient_username': 'bob',
+                'body': 'Hi',
+            },
+            format='json',
+        )
+        missing_username = self.client.post(
+            '/messages/send/',
+            {'recipient_username': 'unknown-user', 'body': 'Hi'},
+            format='json',
+        )
 
         self.assertEqual(self_message.status_code, 400)
         self.assertEqual(missing_recipient.status_code, 404)
         self.assertEqual(blank_body.status_code, 400)
+        self.assertEqual(missing_recipient_selector.status_code, 400)
+        self.assertEqual(conflicting_recipient_selectors.status_code, 400)
+        self.assertEqual(missing_username.status_code, 404)
         self.assertEqual(Message.objects.count(), 0)

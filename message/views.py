@@ -51,9 +51,14 @@ class SendMessageView(APIView):
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
         User = get_user_model()
+        recipient_lookup = (
+            {'pk': data['recipient_id']}
+            if 'recipient_id' in data
+            else {'username': data['recipient_username']}
+        )
         recipient = get_object_or_404(
             User,
-            pk=data['recipient_id'],
+            **recipient_lookup,
             is_active=True,
         )
         if recipient.pk == request.user.pk:

@@ -4,12 +4,27 @@ from .models import Conversation, Message
 
 
 class SendMessageSerializer(serializers.Serializer):
-    recipient_id = serializers.IntegerField(min_value=1)
+    recipient_id = serializers.IntegerField(min_value=1, required=False)
+    recipient_username = serializers.CharField(
+        max_length=150,
+        required=False,
+        allow_blank=False,
+        trim_whitespace=True,
+    )
     body = serializers.CharField(
         max_length=10000,
         allow_blank=False,
         trim_whitespace=True,
     )
+
+    def validate(self, attrs):
+        has_recipient_id = 'recipient_id' in attrs
+        has_recipient_username = 'recipient_username' in attrs
+        if has_recipient_id == has_recipient_username:
+            raise serializers.ValidationError(
+                'recipient_id 和 recipient_username 必须且只能提供一个。'
+            )
+        return attrs
 
 
 class MessageSerializer(serializers.ModelSerializer):
