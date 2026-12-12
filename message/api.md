@@ -96,3 +96,97 @@
 ```
 
 部署后按项目当前流程运行 `python manage.py migrate --run-syncdb`，以创建私信会话和消息数据表。
+
+# 群组私信
+
+群组接口同样位于 `/messages/` 下，均要求登录。群主角色为 `owner`，普通成员角色为 `member`。
+
+## 群组列表与创建
+
+| 方法 | 路径 | 功能 |
+|---|---|---|
+| `GET` | `/messages/groups/` | 分页获取当前用户所在的群组 |
+| `POST` | `/messages/groups/` | 创建群组并可选添加初始成员 |
+| `GET` | `/messages/groups/<group_id>/` | 获取群组详情 |
+| `PATCH` | `/messages/groups/<group_id>/` | 群主修改群名称或描述 |
+| `DELETE` | `/messages/groups/<group_id>/` | 群主解散群组 |
+
+创建请求可使用用户 ID 或用户名；两组字段可同时使用，重复用户自动去重：
+
+```json
+{
+  "name": "周赛讨论群",
+  "description": "比赛交流",
+  "member_ids": [8, 9],
+  "member_usernames": ["bob"]
+}
+```
+
+成功创建返回群组详情：
+
+```json
+{
+  "id": 3,
+  "name": "周赛讨论群",
+  "description": "比赛交流",
+  "owner": 5,
+  "member_count": 4,
+  "members": [
+    {
+      "id": 5,
+      "username": "alice",
+      "nickname": "Alice",
+      "avatar": "",
+      "role": "owner",
+      "joined_at": "2026-12-12T10:00:00Z"
+    }
+  ],
+  "created_at": "2026-12-12T10:00:00Z",
+  "updated_at": "2026-12-12T10:00:00Z"
+}
+```
+
+## 群成员管理
+
+| 方法 | 路径 | 权限 | 功能 |
+|---|---|---|---|
+| `POST` | `/messages/groups/<group_id>/members/` | 群主 | 添加成员 |
+| `DELETE` | `/messages/groups/<group_id>/members/` | 群主 | 移除成员 |
+| `POST` | `/messages/groups/<group_id>/leave/` | 普通成员 | 退出群组 |
+
+添加或移除成员时，使用 `user_id` 或 `username`，且只能提供一个：
+
+```json
+{"username": "bob"}
+```
+
+群主不能移除自己；群主退出或解散需使用解散接口。
+
+## 群消息
+
+| 方法 | 路径 | 权限 | 功能 |
+|---|---|---|---|
+| `GET` | `/messages/groups/<group_id>/messages/` | 群成员 | 分页获取群消息 |
+| `POST` | `/messages/groups/<group_id>/messages/` | 群成员 | 发送群消息 |
+| `POST` | `/messages/groups/<group_id>/read/` | 群成员 | 将该群标记为已读 |
+| `GET` | `/messages/groups/unread-count/` | 群成员 | 获取所有群组未读消息总数 |
+
+发送请求：
+
+```json
+{"body": "大家好"}
+```
+
+群消息按创建时间倒序返回，消息包含 `id`、`group`、`sender_id`、`sender_username`、`sender_nickname`、`body` 和 `created_at`。
+
+标记已读响应：
+
+```json
+{"marked_read_at": "2026-12-12T10:00:00Z"}
+```
+
+未读数量响应：
+
+```json
+{"unread_count": 4}
+```

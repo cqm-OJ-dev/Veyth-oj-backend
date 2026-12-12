@@ -2,7 +2,13 @@ from django.contrib.auth import get_user_model
 from django.test import TestCase
 from rest_framework.test import APIClient
 
-from .models import Conversation, Message
+from .models import (
+    Conversation,
+    GroupMembership,
+    GroupMessage,
+    Message,
+    MessageGroup,
+)
 
 
 class DirectMessageApiTests(TestCase):
@@ -139,3 +145,150 @@ class DirectMessageApiTests(TestCase):
         self.assertEqual(conflicting_recipient_selectors.status_code, 400)
         self.assertEqual(missing_username.status_code, 404)
         self.assertEqual(Message.objects.count(), 0)
+
+
+class MessageGroupApiTests(TestCase):
+    def setUp(self):
+        user_model = get_user_model()
+        self.owner = user_model.objects.create_user(
+            username='owner',
+            password='Owner-pass-123!',
+            nickname='Owner',
+        )
+        self.member = user_model.objects.create_user(
+            username='member',
+            password='Member-pass-123!',
+            nickname='Member',
+        )
+        self.outside = user_model.objects.create_user(
+            username='outside',
+            password='Outside-pass-123!',
+        )
+        self.client = APIClient()
+
+    def test_owner_creates_group_and_sends_messages(self):
+        self.client.force_authenticate(self.owner)
+        created = self.client.post(
+            '/messages/groups/',
+            {
+                'name': 'OJ Club',
+                'description': 'Discussion',
+                'member_usernames': ['member'],
+            },
+            format='json',
+        )
+        self.assertEqual(created.status_code, 201)
+        group_id = created.data['id']
+        self.assertEqual(created.data['member_count'], 2)
+
+        sent = self.client.post(
+            f'/messages/groups/{group_id}/messages/',
+            {'body': 'Hello members'},
+            format='json',
+        )
+        self.assertEqual(sent.status_code, 201)
+        self.assertEqual(sent.data['sender_username'], 'owner')
+
+        self.client.force_authenticate(self.member)
+        messages = self.client.get(
+            f'/messages/groups/{group_id}/messages/',
+        )
+        unread = self.client.get('/messages/groups/unread-count/')
+        self.assertEqual(messages.status_code, 200)
+        self.assertEqual(messages.data['count'], 1)
+        self.assertEqual(unread.data, {'unread_count': 1})
+
+        marked = self.client.post(
+            f'/messages/groups/{group_id}/read/',
+        )
+        self.assertEqual(marked.status_code, 200)
+        self.assertEqual(
+            self.client.get('/messages/groups/unread-count/').data,
+            {'unread_count': 0},
+        )
+
+        owner_read = GroupMembership.objects.get(
+            group_id=group_id,
+            user=self.owner,
+        )
+        member_read = GroupMembership.objects.get(
+            group_id=group_id,
+            user=self.member,
+        )
+        self.assertEqual(owner_read.role, GroupMembership.ROLE_OWNER)
+        self.assertIsNotNone(member_read.last_read_at)
+
+    def test_owner_manages_members_and_outside_cannot_access(self):
+        self.client.force_authenticate(self.owner)
+        created = self.client.post(
+            '/messages/groups/',
+            {'name': 'Private OJ', 'member_ids': [self.member.id]},
+            format='json',
+        )
+        group_id = created.data['id']
+
+        added = self.client.post(
+            f'/messages/groups/{group_id}/members/',
+            {'username': 'outside'},
+            format='json',
+        )
+        self.assertEqual(added.status_code, 201)
+
+        removed = self.client.delete(
+            f'/messages/groups/{group_id}/members/',
+            {'username': 'outside'},
+            format='json',
+        )
+        self.assertEqual(removed.status_code, 204)
+        self.assertFalse(
+            GroupMembership.objects.filter(
+                group_id=group_id,
+                user=self.outside,
+            ).exists()
+        )
+
+        self.client.force_authenticate(self.member)
+        forbidden_add = self.client.post(
+            f'/messages/groups/{group_id}/members/',
+            {'username': 'outside'},
+            format='json',
+        )
+        self.assertEqual(forbidden_add.status_code, 403)
+
+        left = self.client.post(
+            f'/messages/groups/{group_id}/leave/',
+        )
+        self.assertEqual(left.status_code, 200)
+        self.assertFalse(
+            GroupMembership.objects.filter(
+                group_id=group_id,
+                user=self.member,
+            ).exists()
+        )
+
+        self.client.force_authenticate(self.outside)
+        denied = self.client.get(
+            f'/messages/groups/{group_id}/messages/',
+        )
+        self.assertEqual(denied.status_code, 404)
+
+    def test_owner_cannot_leave_but_can_dissolve_group(self):
+        self.client.force_authenticate(self.owner)
+        created = self.client.post(
+            '/messages/groups/',
+            {'name': 'Temporary Group'},
+            format='json',
+        )
+        group_id = created.data['id']
+
+        left = self.client.post(
+            f'/messages/groups/{group_id}/leave/',
+        )
+        self.assertEqual(left.status_code, 400)
+
+        deleted = self.client.delete(
+            f'/messages/groups/{group_id}/',
+        )
+        self.assertEqual(deleted.status_code, 204)
+        self.assertFalse(MessageGroup.objects.filter(id=group_id).exists())
+        self.assertFalse(GroupMessage.objects.filter(group_id=group_id).exists())

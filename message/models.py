@@ -73,3 +73,84 @@ class Message(models.Model):
 
     def __str__(self):
         return f'Message #{self.pk} in conversation #{self.conversation_id}'
+
+
+class MessageGroup(models.Model):
+    name = models.CharField(max_length=100)
+    description = models.TextField(blank=True)
+    owner = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name='owned_message_groups',
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['-updated_at', '-id']
+
+    def __str__(self):
+        return self.name
+
+
+class GroupMembership(models.Model):
+    ROLE_OWNER = 'owner'
+    ROLE_MEMBER = 'member'
+    ROLE_CHOICES = [
+        (ROLE_OWNER, '群主'),
+        (ROLE_MEMBER, '成员'),
+    ]
+
+    group = models.ForeignKey(
+        MessageGroup,
+        on_delete=models.CASCADE,
+        related_name='memberships',
+    )
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name='message_group_memberships',
+    )
+    role = models.CharField(
+        max_length=10,
+        choices=ROLE_CHOICES,
+        default=ROLE_MEMBER,
+    )
+    joined_at = models.DateTimeField(auto_now_add=True)
+    last_read_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=('group', 'user'),
+                name='unique_message_group_membership',
+            ),
+        ]
+        ordering = ['joined_at', 'id']
+
+    def __str__(self):
+        return f'{self.group.name}: {self.user.username} ({self.role})'
+
+
+class GroupMessage(models.Model):
+    group = models.ForeignKey(
+        MessageGroup,
+        on_delete=models.CASCADE,
+        related_name='messages',
+    )
+    sender = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name='sent_group_messages',
+    )
+    body = models.TextField(max_length=10000)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-created_at', '-id']
+        indexes = [
+            models.Index(fields=('group', '-created_at', '-id')),
+        ]
+
+    def __str__(self):
+        return f'GroupMessage #{self.pk} in {self.group.name}'
