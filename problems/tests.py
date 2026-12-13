@@ -10,6 +10,7 @@ from django.urls import reverse
 
 from .admin import ProblemTestCaseSetForm
 from .models import Problem, ProblemTestCaseSet
+from .testcase_files import read_test_case_archive
 
 
 def make_archive(entries, name='testcases.zip'):
@@ -76,6 +77,40 @@ class ProblemTestCaseSetTests(TestCase):
         self.assertIn('test_case_file', invalid_zip.errors)
         self.assertFalse(unpaired_files.is_valid())
         self.assertIn('test_case_file', unpaired_files.errors)
+
+    def test_subtask_directories_parse_config_and_numbered_cases(self):
+        archive = make_archive([
+            ('basics/config.yml', 'name: Basics\nscore: 40\ntype: all'),
+            ('basics/1.in', '1'),
+            ('basics/1.out', '1'),
+            ('basics/2.in', '2'),
+            ('basics/2.out', '2'),
+        ])
+
+        test_cases = read_test_case_archive(archive)
+
+        self.assertEqual(len(test_cases), 2)
+        self.assertEqual(test_cases[0]['subtask_name'], 'Basics')
+        self.assertEqual(test_cases[0]['subtask_score'], 40)
+        self.assertEqual(test_cases[0]['subtask_type'], 'all')
+        self.assertEqual(test_cases[0]['subtask_case_count'], 2)
+        self.assertEqual(test_cases[1]['subtask_case_index'], 2)
+
+    def test_subtask_directory_requires_valid_config_and_rejects_deep_paths(self):
+        missing_config = make_archive([
+            ('group/1.in', '1'),
+            ('group/1.out', '1'),
+        ])
+        deep_path = make_archive([
+            ('group/config.yml', 'score: 10'),
+            ('group/nested/1.in', '1'),
+            ('group/nested/1.out', '1'),
+        ])
+
+        with self.assertRaisesRegex(ValueError, '缺少 config.yml'):
+            read_test_case_archive(missing_config)
+        with self.assertRaisesRegex(ValueError, '一层目录'):
+            read_test_case_archive(deep_path)
 
     def test_each_problem_can_have_only_one_test_case_set(self):
         test_case_set = ProblemTestCaseSet.objects.create(

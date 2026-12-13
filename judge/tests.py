@@ -32,6 +32,26 @@ def make_test_case_archive():
     )
 
 
+def make_subtask_archive():
+    buffer = BytesIO()
+    with zipfile.ZipFile(buffer, 'w') as archive:
+        archive.writestr('all/config.yml', 'name: All cases\nscore: 3\ntype: all')
+        archive.writestr('all/1.in', '1')
+        archive.writestr('all/1.out', '1')
+        archive.writestr('all/2.in', '2')
+        archive.writestr('all/2.out', '2')
+        archive.writestr('partial/config.yml', 'score: 5\ntype: sum')
+        archive.writestr('partial/1.in', '3')
+        archive.writestr('partial/1.out', '3')
+        archive.writestr('partial/2.in', '4')
+        archive.writestr('partial/2.out', '4')
+    return SimpleUploadedFile(
+        'subtasks.zip',
+        buffer.getvalue(),
+        content_type='application/zip',
+    )
+
+
 @override_settings(JUDGE_ALLOWED_LANGUAGES=['python'])
 class SubmissionJudgingTests(TestCase):
     def setUp(self):
@@ -126,6 +146,27 @@ class SubmissionJudgingTests(TestCase):
         self.assertEqual(submission.total_cases, 2)
         self.assertEqual(submission.case_results.count(), 1)
         self.assertEqual(judge_case.call_count, 1)
+
+    @patch('judge.evaluation.judge_single_case')
+    def test_subtask_all_and_sum_scoring(self, judge_case):
+        test_case_set = ProblemTestCaseSet.objects.get(problem=self.problem)
+        test_case_set.test_case_file = make_subtask_archive()
+        test_case_set.save()
+        judge_case.side_effect = [
+            {'status': 'Accepted'},
+            {'status': 'Accepted'},
+            {'status': 'Accepted'},
+            {'status': 'Wrong Answer'},
+        ]
+
+        response = self._submit()
+
+        self.assertEqual(response.status_code, 201)
+        submission = Submission.objects.get(pk=response.data['id'])
+        self.assertEqual(submission.status, 'Wrong Answer')
+        self.assertEqual(submission.passed_cases, 3)
+        self.assertEqual(submission.score, 5)
+        self.assertEqual(submission.total_cases, 4)
 
     @patch('judge.evaluation.judge_single_case')
     def test_existing_individual_test_cases_remain_supported(self, judge_case):

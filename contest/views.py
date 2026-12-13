@@ -1,5 +1,10 @@
+import csv
+import secrets
+
 from django.conf import settings
-from django.db.models import Count
+from django.db import transaction
+from django.db.models import Count, Q
+from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework import generics, serializers, status
@@ -14,10 +19,38 @@ from problems.models import Problem
 
 from .models import (
     Contest,
+    ContestInvitation,
     ContestProblem,
     ContestRegistration,
     ContestSubmission,
 )
+
+
+def _visible_contests(user):
+    queryset = Contest.objects.filter(
+        is_public=True,
+        access_type=Contest.ACCESS_PUBLIC,
+    )
+    if user and user.is_authenticated:
+        queryset = Contest.objects.filter(
+            Q(is_public=True, access_type=Contest.ACCESS_PUBLIC)
+            | Q(team__memberships__user=user)
+            | Q(registrations__user=user),
+        ).distinct()
+    return queryset
+
+
+def _can_manage_contest(user, contest):
+    if user.is_staff:
+        return True
+    if not contest.team_id:
+        return False
+    from team.models import TeamMembership
+    return contest.team.owner_id == user.id or TeamMembership.objects.filter(
+        team=contest.team,
+        user=user,
+        manage_contests=True,
+    ).exists()
 
 
 class ContestProblemSerializer(serializers.ModelSerializer):
@@ -32,23 +65,21 @@ class ContestProblemSerializer(serializers.ModelSerializer):
 
 class ContestSerializer(serializers.ModelSerializer):
     status = serializers.CharField(read_only=True)
-    problem_count = serializers.IntegerField(
-        source='contest_problems__count',
-        read_only=True,
-        default=0,
-    )
+    problem_count = serializers.IntegerField(read_only=True, default=0)
     problems = ContestProblemSerializer(
         source='contest_problems',
         many=True,
         read_only=True,
     )
+    team_id = serializers.IntegerField(read_only=True)
 
     class Meta:
         model = Contest
         fields = [
             'id', 'title', 'description', 'start_time', 'end_time',
             'is_public', 'require_registration', 'status', 'problem_count',
-            'problems', 'created_at', 'updated_at',
+            'problems', 'contest_format', 'access_type', 'team_id',
+            'created_at', 'updated_at',
         ]
         read_only_fields = ['created_by', 'created_at', 'updated_at']
 
@@ -63,8 +94,8 @@ class ContestListCreateView(generics.ListCreateAPIView):
         return [AllowAny()]
 
     def get_queryset(self):
-        return Contest.objects.filter(is_public=True).annotate(
-            contest_problems__count=Count('contest_problems')
+        return _visible_contests(self.request.user).annotate(
+            problem_count=Count('contest_problems')
         ).prefetch_related('contest_problems__problem')
 
     def perform_create(self, serializer):
@@ -77,20 +108,47 @@ class ContestDetailView(generics.RetrieveUpdateDestroyAPIView):
 
     def get_permissions(self):
         if self.request.method in ('PUT', 'PATCH', 'DELETE'):
-            return [IsAdminUser()]
+            return [IsAuthenticated()]
         return [AllowAny()]
 
     def get_queryset(self):
         if self.request.method in ('PUT', 'PATCH', 'DELETE'):
-            return Contest.objects.all().prefetch_related('contest_problems__problem')
-        return Contest.objects.filter(is_public=True).prefetch_related('contest_problems__problem')
+            if self.request.user.is_staff:
+                return Contest.objects.all().prefetch_related('contest_problems__problem')
+        return _visible_contests(self.request.user).prefetch_related(
+            'contest_problems__problem',
+            'team',
+        )
+
+    def update(self, request, *args, **kwargs):
+        contest = self.get_object()
+        if not _can_manage_contest(request.user, contest):
+            return Response({'error': '无权管理此比赛'}, status=status.HTTP_403_FORBIDDEN)
+        return super().update(request, *args, **kwargs)
+
+    def destroy(self, request, *args, **kwargs):
+        contest = self.get_object()
+        if not _can_manage_contest(request.user, contest):
+            return Response({'error': '无权管理此比赛'}, status=status.HTTP_403_FORBIDDEN)
+        contest.delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
 
 class ContestRegistrationView(APIView):
     permission_classes = [IsAuthenticated]
 
     def post(self, request, pk):
-        contest = get_object_or_404(Contest, pk=pk)
+        contest = get_object_or_404(_visible_contests(request.user), pk=pk)
+        if contest.access_type == Contest.ACCESS_TEAM_INVITE:
+            from team.models import TeamMembership
+            if not TeamMembership.objects.filter(
+                team=contest.team,
+                user=request.user,
+            ).exists():
+                return Response(
+                    {'error': '仅团队成员或持邀请的用户可以报名'},
+                    status=status.HTTP_403_FORBIDDEN,
+                )
         now = timezone.now()
         if now >= contest.end_time:
             return Response(
@@ -107,7 +165,7 @@ class ContestRegistrationView(APIView):
         )
 
     def delete(self, request, pk):
-        contest = get_object_or_404(Contest, pk=pk)
+        contest = get_object_or_404(_visible_contests(request.user), pk=pk)
         if timezone.now() >= contest.end_time:
             return Response(
                 {'error': '比赛已结束，无法取消报名'},
@@ -164,11 +222,26 @@ class ContestSubmitSerializer(serializers.Serializer):
     code = serializers.CharField(trim_whitespace=False)
 
 
+class ContestInvitationCreateSerializer(serializers.Serializer):
+    max_uses = serializers.IntegerField(min_value=1, max_value=100, default=1)
+    expires_at = serializers.DateTimeField(required=False, allow_null=True)
+
+
 class ContestSubmitView(APIView):
     permission_classes = [IsAuthenticated]
 
     def post(self, request, pk):
-        contest = get_object_or_404(Contest, pk=pk)
+        contest = get_object_or_404(_visible_contests(request.user), pk=pk)
+        if contest.access_type == Contest.ACCESS_TEAM_INVITE:
+            from team.models import TeamMembership
+            if not TeamMembership.objects.filter(
+                team=contest.team,
+                user=request.user,
+            ).exists():
+                return Response(
+                    {'error': '此比赛仅限团队成员或已获邀请的用户'},
+                    status=status.HTTP_403_FORBIDDEN,
+                )
         now = timezone.now()
         if now < contest.start_time:
             return Response(
@@ -229,7 +302,10 @@ class ContestProblemListView(generics.ListAPIView):
     permission_classes = [AllowAny]
 
     def get_queryset(self):
-        contest = get_object_or_404(Contest, pk=self.kwargs['pk'])
+        contest = get_object_or_404(
+            _visible_contests(self.request.user),
+            pk=self.kwargs['pk'],
+        )
         return contest.contest_problems.select_related('problem').all()
 
 
@@ -249,10 +325,12 @@ class ContestProblemManageSerializer(serializers.ModelSerializer):
 
 
 class ContestProblemManageView(APIView):
-    permission_classes = [IsAdminUser]
+    permission_classes = [IsAuthenticated]
 
     def post(self, request, pk):
         contest = get_object_or_404(Contest, pk=pk)
+        if not _can_manage_contest(request.user, contest):
+            return Response({'error': '无权管理此比赛'}, status=status.HTTP_403_FORBIDDEN)
         serializer = ContestProblemManageSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         problem_id = serializer.validated_data['problem_id']
@@ -279,6 +357,8 @@ class ContestProblemManageView(APIView):
 
     def delete(self, request, pk, problem_id):
         contest = get_object_or_404(Contest, pk=pk)
+        if not _can_manage_contest(request.user, contest):
+            return Response({'error': '无权管理此比赛'}, status=status.HTTP_403_FORBIDDEN)
         contest_problem = get_object_or_404(
             ContestProblem,
             contest=contest,
@@ -320,7 +400,10 @@ class ContestSubmissionListView(generics.ListAPIView):
     serializer_class = ContestSubmissionSerializer
 
     def get_queryset(self):
-        contest = get_object_or_404(Contest, pk=self.kwargs['pk'])
+        contest = get_object_or_404(
+            _visible_contests(self.request.user),
+            pk=self.kwargs['pk'],
+        )
         return ContestSubmission.objects.filter(contest=contest).select_related(
             'submission',
             'submission__user',
@@ -334,6 +417,7 @@ class ContestSubmissionDetailView(generics.RetrieveAPIView):
 
     def get_queryset(self):
         return Submission.objects.filter(
+            contest_submission__contest__in=_visible_contests(self.request.user),
             contest_submission__contest_id=self.kwargs['pk'],
         ).select_related('problem', 'user').prefetch_related('case_results')
 
@@ -344,12 +428,19 @@ class ContestStandingView(APIView):
     permission_classes = [AllowAny]
 
     def get(self, request, pk):
-        contest = get_object_or_404(Contest, pk=pk)
+        contest = get_object_or_404(_visible_contests(request.user), pk=pk)
         links = ContestSubmission.objects.filter(contest=contest).select_related(
             'submission',
             'submission__user',
             'contest_problem',
         )
+
+        if contest.contest_format in (
+            Contest.FORMAT_OI,
+            Contest.FORMAT_IOI,
+            Contest.FORMAT_LEDOU,
+        ):
+            return self._score_standing(contest, links)
 
         participants = {}
         for link in links.order_by('submission__created_at'):
@@ -394,5 +485,156 @@ class ContestStandingView(APIView):
         return Response({
             'contest_id': contest.id,
             'status': contest.status,
+            'contest_format': contest.contest_format,
             'standing': rows,
         })
+
+    def _score_standing(self, contest, links):
+        participants = {}
+        for link in links.order_by('submission__created_at', 'submission_id'):
+            submission = link.submission
+            user = submission.user
+            if user is None:
+                continue
+            participant = participants.setdefault(
+                user.id,
+                {
+                    'user_id': user.id,
+                    'username': user.username,
+                    'score': 0,
+                    'solved': 0,
+                    'problems': {},
+                    '_problem_scores': {},
+                },
+            )
+            problem_id = link.contest_problem_id
+            current_score = participant['_problem_scores'].get(problem_id)
+            if contest.contest_format == Contest.FORMAT_OI or current_score is None:
+                current_score = submission.score
+            else:
+                current_score = max(current_score, submission.score)
+            participant['_problem_scores'][problem_id] = current_score
+            participant['problems'][link.contest_problem.label] = {
+                'score': current_score,
+                'status': submission.status,
+            }
+
+        for participant in participants.values():
+            scores = participant.pop('_problem_scores')
+            participant['score'] = sum(scores.values())
+            participant['solved'] = sum(score > 0 for score in scores.values())
+        rows = sorted(
+            participants.values(),
+            key=lambda row: (-row['score'], -row['solved'], row['username']),
+        )
+        for rank, row in enumerate(rows, start=1):
+            row['rank'] = rank
+        return Response({
+            'contest_id': contest.id,
+            'status': contest.status,
+            'contest_format': contest.contest_format,
+            'standing': rows,
+        })
+
+
+class ContestInvitationCreateView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, pk):
+        contest = get_object_or_404(Contest, pk=pk)
+        if not _can_manage_contest(request.user, contest):
+            return Response(
+                {'error': '无权管理此比赛'},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        serializer = ContestInvitationCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        max_uses = serializer.validated_data['max_uses']
+        expires_at = serializer.validated_data.get('expires_at')
+        if expires_at and expires_at <= timezone.now():
+            return Response(
+                {'error': 'expires_at 必须是未来时间'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        invitation = ContestInvitation.objects.create(
+            contest=contest,
+            created_by=request.user,
+            max_uses=max_uses,
+            code=secrets.token_urlsafe(24),
+            expires_at=expires_at,
+        )
+        return Response(
+            {
+                'id': invitation.id,
+                'code': invitation.code,
+                'max_uses': invitation.max_uses,
+                'expires_at': invitation.expires_at,
+            },
+            status=status.HTTP_201_CREATED,
+        )
+
+
+class ContestInvitationRegisterView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, code):
+        with transaction.atomic():
+            invitation = get_object_or_404(
+                ContestInvitation.objects.select_for_update().select_related('contest'),
+                code=code,
+            )
+            if not invitation.is_usable:
+                return Response(
+                    {'error': '邀请已失效或使用次数已用完'},
+                    status=status.HTTP_410_GONE,
+                )
+            if timezone.now() >= invitation.contest.end_time:
+                return Response(
+                    {'error': '比赛已结束，无法报名'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            _, created = ContestRegistration.objects.get_or_create(
+                contest=invitation.contest,
+                user=request.user,
+            )
+            if not created:
+                return Response(
+                    {'error': '已经报名此比赛'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            invitation.uses += 1
+            invitation.save(update_fields=['uses'])
+        return Response(
+            {'contest_id': invitation.contest_id, 'registered': True},
+            status=status.HTTP_201_CREATED,
+        )
+
+
+class ContestStandingExportView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, pk):
+        contest = get_object_or_404(Contest, pk=pk)
+        if not _can_manage_contest(request.user, contest):
+            return Response(
+                {'error': '无权导出此比赛成绩'},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        standing_response = ContestStandingView().get(request, pk)
+        response = HttpResponse(content_type='text/csv; charset=utf-8')
+        response['Content-Disposition'] = (
+            f'attachment; filename="contest-{contest.id}-standing.csv"'
+        )
+        response.write('\ufeff')
+        writer = csv.writer(response)
+        writer.writerow(['rank', 'user_id', 'username', 'solved', 'score', 'penalty'])
+        for row in standing_response.data['standing']:
+            writer.writerow([
+                row.get('rank'),
+                row.get('user_id'),
+                row.get('username'),
+                row.get('solved'),
+                row.get('score', ''),
+                row.get('penalty', ''),
+            ])
+        return response

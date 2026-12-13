@@ -1,114 +1,94 @@
 # Contest API
 
-所有接口前缀为 `/contest/`。
+All routes use `/contest/`. Contest lists and details are public for public
+contests. Team invitation contests are visible to team members and registered
+participants. Authenticated endpoints require:
 
-## 比赛管理与查询
-
-| 方法 | 路径 | 权限 | 功能 |
-|---|---|---|---|
-| `GET` | `/contest/` | 公开 | 查询公开比赛列表 |
-| `POST` | `/contest/` | 管理员 | 创建比赛 |
-| `GET` | `/contest/<contest_id>/` | 公开 | 查询比赛详情 |
-| `PATCH` | `/contest/<contest_id>/` | 管理员 | 修改比赛 |
-| `DELETE` | `/contest/<contest_id>/` | 管理员 | 删除比赛 |
-
-创建/修改比赛请求字段：
-
-```json
-{
-  "title": "周赛",
-  "description": "比赛说明",
-  "start_time": "2026-12-01T10:00:00Z",
-  "end_time": "2026-12-01T12:00:00Z",
-  "is_public": true,
-  "require_registration": true
-}
+```http
+Authorization: Bearer <access_token>
 ```
 
-比赛详情返回 `status`：`Upcoming`、`Running` 或 `Ended`。
+## Contest management and visibility
 
-## 报名
+| Method | Path | Access |
+|---|---|---|
+| `GET` | `/contest/` | Public contests; team members and registered users also see applicable team contests |
+| `POST` | `/contest/` | Staff |
+| `GET` | `/contest/<contest_id>/` | Visible contest |
+| `PATCH`, `DELETE` | `/contest/<contest_id>/` | Staff, team owner, or member with `manage_contests` |
+| `GET` | `/contest/<contest_id>/problems/` | Visible contest |
+| `POST` | `/contest/<contest_id>/problems/manage/` | Staff, team owner, or `manage_contests` |
+| `DELETE` | `/contest/<contest_id>/problems/<problem_id>/` | Staff, team owner, or `manage_contests` |
 
-| 方法 | 路径 | 权限 | 功能 |
-|---|---|---|---|
-| `POST` | `/contest/<contest_id>/register/` | 登录用户 | 报名比赛 |
-| `DELETE` | `/contest/<contest_id>/register/` | 登录用户 | 取消报名 |
-| `GET` | `/contest/my-registrations/` | 登录用户 | 获取当前用户的比赛报名信息 |
+Contest fields include `title`, `description`, `start_time`, `end_time`,
+`contest_format` (`OI`, `ICPC`, `IOI`, `LEDOU`), `access_type` (`public`,
+`team_invite`), `team_id`, `is_public`, and `require_registration`. Status is
+`Upcoming`, `Running`, or `Ended`. A team contest is created through
+`POST /teams/<team_id>/contests/`; staff can create a regular contest through
+`POST /contest/`.
 
-报名成功：`201 {"message":"报名成功","registered":true}`。
+Add a contest problem with `{"problem_id":123,"label":"A","order":1}`. Labels
+must be unique within the contest. Contest problem responses include its ID,
+label, order, problem ID, title, and difficulty.
 
-获取我的报名列表成功时返回分页结构，每项包含报名 ID、比赛 ID/标题、比赛状态、比赛开始和结束时间以及报名时间。该接口只返回认证用户自己的报名（包括其报名的非公开比赛）：
+## Registration and invitations
 
-```json
-{
-  "count": 1,
-  "next": null,
-  "previous": null,
-  "results": [
-    {
-      "id": 8,
-      "contest_id": 12,
-      "contest_title": "周赛",
-      "contest_status": "Running",
-      "start_time": "2026-12-01T10:00:00Z",
-      "end_time": "2026-12-01T12:00:00Z",
-      "created_at": "2026-12-01T09:30:00Z"
-    }
-  ]
-}
-```
+| Method | Path | Access |
+|---|---|---|
+| `POST`, `DELETE` | `/contest/<contest_id>/register/` | Authenticated; team invitation contests require team membership |
+| `GET` | `/contest/my-registrations/` | Authenticated; only the current user's registrations |
+| `POST` | `/contest/<contest_id>/invitations/` | Staff, team owner, or `manage_contests` |
+| `POST` | `/contest/invitations/<code>/register/` | Authenticated |
 
-## 比赛题目
+Registration is unavailable after the contest ends. The personal registration
+endpoint uses the standard page-number pagination response (`count`, `next`,
+`previous`, `results`); each result has registration ID, contest ID/title,
+contest status, start/end times, and registration time.
 
-| 方法 | 路径 | 权限 | 功能 |
-|---|---|---|---|
-| `GET` | `/contest/<contest_id>/problems/` | 公开 | 查询比赛题目 |
-| `POST` | `/contest/<contest_id>/problems/manage/` | 管理员 | 添加题目 |
-| `DELETE` | `/contest/<contest_id>/problems/<problem_id>/` | 管理员 | 移除题目 |
+Create an invitation with optional `max_uses` (1–100, default 1) and
+`expires_at` (optional future datetime). The response contains the invitation
+ID, code, limit, and expiration. A successful invitation registration returns
+`201 {"contest_id":12,"registered":true}`. Invitation use is counted only
+when the account is newly registered.
 
-添加题目请求：
+## Submissions and standings
 
-```json
-{
-  "problem_id": 123,
-  "label": "A",
-  "order": 1
-}
-```
+| Method | Path | Access |
+|---|---|---|
+| `POST` | `/contest/<contest_id>/submit/` | Authenticated participant |
+| `GET` | `/contest/<contest_id>/submissions/` | Visible contest |
+| `GET` | `/contest/<contest_id>/submissions/<submission_id>/` | Visible contest |
+| `GET` | `/contest/<contest_id>/standing/` | Visible contest |
+| `GET` | `/contest/<contest_id>/standing/export.csv` | Staff, team owner, or `manage_contests` |
 
-题目号必须在同一比赛中唯一。
-
-## 比赛提交与评测
-
-| 方法 | 路径 | 权限 | 功能 |
-|---|---|---|---|
-| `POST` | `/contest/<contest_id>/submit/` | 登录用户 | 提交代码并评测 |
-| `GET` | `/contest/<contest_id>/submissions/` | 公开 | 查询比赛提交列表 |
-| `GET` | `/contest/<contest_id>/submissions/<submission_id>/` | 公开 | 查询提交详情和各测试点结果 |
-
-比赛提交请求：
+Submission body:
 
 ```json
-{
-  "problem_id": 123,
-  "language": "cpp",
-  "code": "#include <iostream>\nint main() {}"
-}
+{"problem_id":123,"language":"cpp","code":"int main() {}"}
 ```
 
-提交前端必须满足：
+The contest must be running; if registration is required, the participant
+must be registered, and the problem must belong to the contest. Evaluation
+uses the judge service one test case per request and returns submission data
+with per-case results.
 
-- 比赛已经开始且尚未结束。
-- 启用报名时，用户必须已报名。
-- `problem_id` 必须属于该比赛。
-- C/C++ 评测复用评测环境的 `reusecode`；评测逻辑复用 `judge` 应用。
+Scoring behavior:
 
-成功返回提交详情，结构与普通提交一致，并包含 `case_results`。
+- `ICPC`: rank by accepted problem count, then penalty. Each unsuccessful
+  attempt before an accepted submission adds 20 minutes; solve time is minutes
+  since contest start.
+- `OI`: each user's latest submission score for a problem is used.
+- `IOI` and `LEDOU`: each user's highest submission score per problem is used.
+  `LEDOU` currently uses the same score aggregation as `IOI`.
 
-## 排行榜
+The score-based standings include rank, user ID, username, total score, solved
+count, and per-problem score/status. CSV export includes rank, user, solved
+count, score, and penalty where applicable.
 
-| 方法 | 路径 | 权限 | 功能 |
-|---|---|---|---|
-| `GET` | `/contest/<contest_id>/standing/` | 公开 | 查询 ACM 排行榜 |
+## Deployment
 
-排行榜按通过题数降序、罚时升序、用户名升序排列。每题首次 AC 前的失败提交数按每次 20 分钟计算；耗时按比赛开始到首次 AC 的分钟数计算。
+Contest tables are synchronized with the repository's deployment command:
+
+```bash
+python manage.py migrate --run-syncdb
+```

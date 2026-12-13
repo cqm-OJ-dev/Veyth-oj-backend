@@ -56,6 +56,7 @@ INSTALLED_APPS = [
     'notifications',
     'search',
     'message',
+    'team',
 ]
 
 MIDDLEWARE = [

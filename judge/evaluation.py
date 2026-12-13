@@ -46,6 +46,7 @@ def evaluate_submission(submission):
     overall_status = 'Accepted'
     errors = []
     reusecode = None
+    subtask_progress = {}
     for idx, test_case in enumerate(test_cases, 1):
         memory_limit_mb = min(max(
             test_case_limit(test_case, 'memory_limit_mb', problem.memory_limit_mb),
@@ -90,7 +91,29 @@ def evaluate_submission(submission):
                 returncode=returncode,
             )
             submission.passed_cases += int(case_status == 'Accepted')
-            if case_status == 'Accepted':
+            if 'subtask_name' in test_case:
+                subtask_id = test_case['subtask_id']
+                progress = subtask_progress.setdefault(subtask_id, {
+                    'passed': 0,
+                    'score': test_case['subtask_score'],
+                    'type': test_case['subtask_type'],
+                    'case_count': test_case['subtask_case_count'],
+                    'awarded': 0,
+                })
+                progress['passed'] += int(case_status == 'Accepted')
+                if progress['type'] == 'all':
+                    awarded = (
+                        progress['score']
+                        if progress['passed'] == progress['case_count']
+                        else 0
+                    )
+                else:
+                    awarded = (
+                        progress['score'] * progress['passed']
+                    ) // progress['case_count']
+                submission.score += awarded - progress['awarded']
+                progress['awarded'] = awarded
+            elif case_status == 'Accepted':
                 submission.score += test_case.get('score', 10)
             if case_status != 'Accepted':
                 if overall_status == 'Accepted' or case_status == 'Compile Error':

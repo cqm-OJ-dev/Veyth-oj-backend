@@ -1,0 +1,130 @@
+from django.urls import path
+
+from .views import (
+    TeamDetailView,
+    TeamAssignmentExportView,
+    TeamAssignmentListCreateView,
+    TeamAssignmentSubmitView,
+    TeamContestListCreateView,
+    TeamInvitationAcceptView,
+    TeamInvitationView,
+    TeamJoinView,
+    TeamJoinRequestListView,
+    TeamJoinRequestReviewView,
+    TeamLeaveView,
+    TeamListCreateView,
+    TeamMemberBatchAddView,
+    TeamMemberListView,
+    TeamMemberManageView,
+    TeamMemberPermissionsView,
+    TeamProblemCreateView,
+    TeamProblemListCollectionView,
+    TeamProblemListDetailView,
+    TeamProblemListEntryView,
+    TeamProblemListView,
+)
+
+app_name = 'team'
+
+urlpatterns = [
+    path('', TeamListCreateView.as_view(), name='team-list-create'),
+    path('<int:team_id>/', TeamDetailView.as_view(), name='team-detail'),
+    path('<int:team_id>/join/', TeamJoinView.as_view(), name='team-join'),
+    path('<int:team_id>/leave/', TeamLeaveView.as_view(), name='team-leave'),
+    path('invites/<str:code>/join/', TeamInvitationAcceptView.as_view(), name='invite-join'),
+    path(
+        '<int:team_id>/members/',
+        TeamMemberListView.as_view(),
+        name='team-members',
+    ),
+    path(
+        '<int:team_id>/members/batch/',
+        TeamMemberBatchAddView.as_view(),
+        name='team-members-batch',
+    ),
+    path(
+        '<int:team_id>/members/add/',
+        TeamMemberManageView.as_view(),
+        name='team-member-add',
+    ),
+    path(
+        '<int:team_id>/members/<int:user_id>/',
+        TeamMemberManageView.as_view(),
+        name='team-member-remove',
+    ),
+    path(
+        '<int:team_id>/members/<int:user_id>/permissions/',
+        TeamMemberPermissionsView.as_view(),
+        name='team-member-permissions',
+    ),
+    path(
+        '<int:team_id>/join-requests/',
+        TeamJoinRequestListView.as_view(),
+        name='team-join-requests',
+    ),
+    path(
+        '<int:team_id>/join-requests/<int:request_id>/review/',
+        TeamJoinRequestReviewView.as_view(),
+        name='team-join-request-review',
+    ),
+    path(
+        '<int:team_id>/invitations/',
+        TeamInvitationView.as_view(),
+        name='team-invitations',
+    ),
+    path(
+        '<int:team_id>/invitations/<int:invitation_id>/',
+        TeamInvitationView.as_view(),
+        name='team-invitation-revoke',
+    ),
+    path(
+        '<int:team_id>/problems/',
+        TeamProblemListView.as_view(),
+        name='team-problems',
+    ),
+    path(
+        '<int:team_id>/problems/add/',
+        TeamProblemCreateView.as_view(),
+        name='team-problem-add',
+    ),
+    path(
+        '<int:team_id>/problem-lists/',
+        TeamProblemListCollectionView.as_view(),
+        name='team-problem-lists',
+    ),
+    path(
+        '<int:team_id>/problem-lists/<int:list_id>/',
+        TeamProblemListDetailView.as_view(),
+        name='team-problem-list-detail',
+    ),
+    path(
+        '<int:team_id>/problem-lists/<int:list_id>/entries/',
+        TeamProblemListEntryView.as_view(),
+        name='team-problem-list-entries',
+    ),
+    path(
+        '<int:team_id>/problem-lists/<int:list_id>/entries/<int:entry_id>/',
+        TeamProblemListEntryView.as_view(),
+        name='team-problem-list-entry-delete',
+    ),
+    path(
+        '<int:team_id>/assignments/',
+        TeamAssignmentListCreateView.as_view(),
+        name='team-assignments',
+    ),
+    path(
+        '<int:team_id>/assignments/<int:assignment_id>/submit/',
+        TeamAssignmentSubmitView.as_view(),
+        name='team-assignment-submit',
+    ),
+    path(
+        '<int:team_id>/assignments/<int:assignment_id>/export.csv',
+        TeamAssignmentExportView.as_view(),
+        name='team-assignment-export',
+    ),
+    path(
+        '<int:team_id>/contests/',
+        TeamContestListCreateView.as_view(),
+        name='team-contests',
+    ),
+]
