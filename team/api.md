@@ -8,8 +8,9 @@ Authorization: Bearer <access_token>
 
 The default page size is 20. A team is visible in the team directory if it is
 public or the current user is a member. Team creation also creates a private
-message group with the same name; its membership is synchronized when users
-join, leave, are added, or are removed through these APIs.
+message group with the same name. Every team membership addition or removal,
+including bulk membership changes, automatically adds or removes the matching
+message-group membership.
 
 ## Teams and members
 

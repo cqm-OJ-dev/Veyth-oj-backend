@@ -6,6 +6,7 @@ from django.utils import timezone
 from rest_framework.test import APIClient
 
 from contest.models import Contest
+from message.models import GroupMembership, MessageGroup
 from .models import Team, TeamMembership
 
 
@@ -77,12 +78,19 @@ class TeamApiTests(TestCase):
             user=self.owner,
             role=TeamMembership.OWNER,
         )
+        self._attach_message_group(team)
         self.client.force_authenticate(self.member)
 
         listed = self.client.get('/teams/')
         self.assertEqual(listed.data['count'], 1)
         joined = self.client.post(f'/teams/{team.id}/join/')
         self.assertEqual(joined.status_code, 201)
+        self.assertTrue(
+            GroupMembership.objects.filter(
+                group=team.message_group,
+                user=self.member,
+            ).exists()
+        )
         self.assertEqual(
             self.client.get(f'/teams/{team.id}/members/').data['count'],
             2,
@@ -91,6 +99,12 @@ class TeamApiTests(TestCase):
         self.assertEqual(left.status_code, 200)
         self.assertFalse(
             TeamMembership.objects.filter(team=team, user=self.member).exists()
+        )
+        self.assertFalse(
+            GroupMembership.objects.filter(
+                group=team.message_group,
+                user=self.member,
+            ).exists()
         )
 
     def test_private_team_is_hidden_from_nonmembers(self):
@@ -204,3 +218,36 @@ class TeamApiTests(TestCase):
         self.assertEqual(contests.status_code, 200)
         self.assertEqual(contests.data[0]['id'], contest.id)
         self.assertEqual(contests.data[0]['problem_count'], 0)
+
+    def test_bulk_team_membership_changes_sync_message_group(self):
+        team = Team.objects.create(name='Bulk membership team', owner=self.owner)
+        group = MessageGroup.objects.create(name=team.name, owner=self.owner)
+        team.message_group = group
+        team.save(update_fields=['message_group'])
+
+        TeamMembership.objects.bulk_create([
+            TeamMembership(team=team, user=self.member),
+            TeamMembership(team=team, user=self.outsider),
+        ])
+
+        self.assertEqual(
+            set(GroupMembership.objects.filter(group=group).values_list(
+                'user_id',
+                flat=True,
+            )),
+            {self.member.id, self.outsider.id},
+        )
+
+        TeamMembership.objects.filter(team=team).delete()
+
+        self.assertFalse(GroupMembership.objects.filter(group=group).exists())
+
+    def _attach_message_group(self, team):
+        group = MessageGroup.objects.create(name=team.name, owner=self.owner)
+        team.message_group = group
+        team.save(update_fields=['message_group'])
+        GroupMembership.objects.create(
+            group=group,
+            user=self.owner,
+            role=GroupMembership.ROLE_OWNER,
+        )

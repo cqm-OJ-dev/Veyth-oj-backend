@@ -12,7 +12,6 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from message.models import GroupMembership as ChatGroupMembership
 from message.models import MessageGroup
 from problems.models import Example, Problem, TestCase
 
@@ -97,11 +96,6 @@ class TeamListCreateView(generics.ListCreateAPIView):
                 user=request.user,
                 role=TeamMembership.OWNER,
             )
-            ChatGroupMembership.objects.create(
-                group=chat_group,
-                user=request.user,
-                role=ChatGroupMembership.ROLE_OWNER,
-            )
         team = _teams_for_user(request.user).get(pk=team.pk)
         return Response(
             TeamSerializer(team, context={'request': request}).data,
@@ -185,11 +179,6 @@ class TeamJoinView(APIView):
             )
         with transaction.atomic():
             TeamMembership.objects.create(team=team, user=request.user)
-            if team.message_group_id:
-                ChatGroupMembership.objects.get_or_create(
-                    group=team.message_group,
-                    user=request.user,
-                )
         return Response(
             {'team_id': team.id, 'joined': True},
             status=status.HTTP_201_CREATED,
@@ -211,11 +200,6 @@ class TeamLeaveView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
         membership.delete()
-        if membership.team.message_group_id:
-            ChatGroupMembership.objects.filter(
-                group=membership.team.message_group,
-                user=request.user,
-            ).delete()
         return Response({'left': True})
 
 
@@ -252,11 +236,6 @@ class TeamMemberManageView(APIView):
                 {'error': '该用户已经是团队成员'},
                 status=status.HTTP_400_BAD_REQUEST,
             )
-        if team.message_group_id:
-            ChatGroupMembership.objects.get_or_create(
-                group=team.message_group,
-                user=user,
-            )
         return Response(
             TeamMemberSerializer(membership).data,
             status=status.HTTP_201_CREATED,
@@ -279,11 +258,6 @@ class TeamMemberManageView(APIView):
                 {'error': '该用户不是团队成员'},
                 status=status.HTTP_404_NOT_FOUND,
             )
-        if team.message_group_id:
-            ChatGroupMembership.objects.filter(
-                group=team.message_group,
-                user_id=user_id,
-            ).delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
@@ -329,11 +303,6 @@ class TeamMemberBatchAddView(APIView):
             TeamMembership.objects.bulk_create([
                 TeamMembership(team=team, user=user) for user in added
             ])
-            if team.message_group_id:
-                ChatGroupMembership.objects.bulk_create([
-                    ChatGroupMembership(group=team.message_group, user=user)
-                    for user in added
-                ], ignore_conflicts=True)
         return Response({
             'added_count': len(added),
             'already_member_count': len(users) - len(added),
@@ -420,11 +389,6 @@ class TeamJoinRequestReviewView(APIView):
                     team=team,
                     user=join_request.user,
                 )
-                if team.message_group_id:
-                    ChatGroupMembership.objects.get_or_create(
-                        group=team.message_group,
-                        user=join_request.user,
-                    )
         return Response(TeamJoinRequestSerializer(join_request).data)
 
 
@@ -501,11 +465,6 @@ class TeamInvitationAcceptView(APIView):
                 team=invitation.team,
                 user=request.user,
             )
-            if invitation.team.message_group_id:
-                ChatGroupMembership.objects.get_or_create(
-                    group=invitation.team.message_group,
-                    user=request.user,
-                )
         return Response(
             {'team_id': invitation.team_id, 'joined': True},
             status=status.HTTP_201_CREATED,

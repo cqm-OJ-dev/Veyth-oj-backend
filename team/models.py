@@ -2,6 +2,21 @@ from django.conf import settings
 from django.db import models
 
 
+class TeamMembershipManager(models.Manager):
+    def bulk_create(self, objs, **kwargs):
+        memberships = super().bulk_create(objs, **kwargs)
+        from .synchronization import sync_message_group_membership
+
+        for membership in memberships:
+            sync_message_group_membership(
+                membership.team_id,
+                membership.user_id,
+                membership.role,
+                joined=True,
+            )
+        return memberships
+
+
 class Team(models.Model):
     JOIN_OPEN = 'open'
     JOIN_APPROVAL = 'approval'
@@ -67,6 +82,8 @@ class TeamMembership(models.Model):
     manage_assignments = models.BooleanField(default=False)
     manage_contests = models.BooleanField(default=False)
     joined_at = models.DateTimeField(auto_now_add=True)
+
+    objects = TeamMembershipManager()
 
     class Meta:
         ordering = ['joined_at', 'id']
