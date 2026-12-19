@@ -17,3 +17,51 @@ class SiteSettings(models.Model):
     class Meta:
         verbose_name = '站点设置'
         verbose_name_plural = '站点设置'
+
+
+class DesktopIcon(models.Model):
+    """桌面图标位置（按用户 + 图标 key 持久化）。"""
+    user = models.ForeignKey(
+        'user.User', on_delete=models.CASCADE, related_name='desktop_icons'
+    )
+    key = models.CharField('图标标识', max_length=100)
+    x = models.IntegerField('横坐标', default=0)
+    y = models.IntegerField('纵坐标', default=0)
+    updated_at = models.DateTimeField('更新时间', auto_now=True)
+
+    class Meta:
+        verbose_name = '桌面图标位置'
+        verbose_name_plural = '桌面图标位置'
+        constraints = [
+            models.UniqueConstraint(fields=['user', 'key'], name='uniq_desktop_icon_user_key'),
+        ]
+
+    def __str__(self):
+        return f'{self.user_id}:{self.key}@{self.x},{self.y}'
+
+
+class DesktopFile(models.Model):
+    """桌面上的虚拟文件/文件夹（按用户，支持文件夹层级）。"""
+    KIND_CHOICES = [('file', '文本文件'), ('folder', '文件夹')]
+
+    user = models.ForeignKey(
+        'user.User', on_delete=models.CASCADE, related_name='desktop_files'
+    )
+    name = models.CharField('名称', max_length=255)
+    kind = models.CharField('类型', max_length=10, choices=KIND_CHOICES, default='file')
+    parent = models.ForeignKey(
+        'self', on_delete=models.CASCADE, null=True, blank=True, related_name='children'
+    )
+    content = models.TextField('文本内容', blank=True, default='')
+    x = models.IntegerField('横坐标', default=0)
+    y = models.IntegerField('纵坐标', default=0)
+    created_at = models.DateTimeField('创建时间', auto_now_add=True)
+    updated_at = models.DateTimeField('更新时间', auto_now=True)
+
+    class Meta:
+        verbose_name = '桌面文件'
+        verbose_name_plural = '桌面文件'
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f'{self.user_id}:{self.name}({self.kind})'
