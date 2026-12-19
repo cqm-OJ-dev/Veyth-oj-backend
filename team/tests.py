@@ -1,17 +1,41 @@
 from datetime import timedelta
+from io import BytesIO
+import tempfile
+import zipfile
 
 from django.contrib.auth import get_user_model
-from django.test import TestCase
+from django.core.files.uploadedfile import SimpleUploadedFile
+from django.test import TestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient
 
 from contest.models import Contest
 from message.models import GroupMembership, MessageGroup
+from problems.models import Problem, ProblemTestCaseSet
+from problems.testcase_files import read_test_case_archive
 from .models import Team, TeamMembership
+
+
+def make_test_case_archive(entries):
+    buffer = BytesIO()
+    with zipfile.ZipFile(buffer, 'w') as archive:
+        for path, content in entries:
+            archive.writestr(path, content)
+    return SimpleUploadedFile(
+        'testcases.zip',
+        buffer.getvalue(),
+        content_type='application/zip',
+    )
 
 
 class TeamApiTests(TestCase):
     def setUp(self):
+        self.media_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.media_dir.cleanup)
+        media_settings = override_settings(MEDIA_ROOT=self.media_dir.name)
+        media_settings.enable()
+        self.addCleanup(media_settings.disable)
+
         User = get_user_model()
         self.owner = User.objects.create_user(
             username='team-owner',
@@ -241,6 +265,67 @@ class TeamApiTests(TestCase):
         TeamMembership.objects.filter(team=team).delete()
 
         self.assertFalse(GroupMembership.objects.filter(group=group).exists())
+
+    def test_team_problem_uploads_test_case_zip(self):
+        team = Team.objects.create(name='Problem upload team', owner=self.owner)
+        TeamMembership.objects.create(
+            team=team,
+            user=self.owner,
+            role=TeamMembership.OWNER,
+        )
+        self.client.force_authenticate(self.owner)
+        archive = make_test_case_archive([
+            ('1.in', '2 3'),
+            ('1.out', '5'),
+            ('2.in', '4 5'),
+            ('2.out', '9'),
+            ('manifest.json', '[{"score":5},{"score":10}]'),
+        ])
+
+        response = self.client.post(
+            f'/teams/{team.id}/problems/add/',
+            {
+                'title': 'Team sum',
+                'description': 'Add two integers.',
+                'test_case_file': archive,
+            },
+            format='multipart',
+        )
+
+        self.assertEqual(response.status_code, 201, response.data)
+        problem = Problem.objects.get(pk=response.data['problem_id'])
+        test_case_set = ProblemTestCaseSet.objects.get(problem=problem)
+        with test_case_set.test_case_file.open('rb') as uploaded_archive:
+            cases = read_test_case_archive(uploaded_archive)
+        self.assertEqual(len(cases), 2)
+        self.assertEqual(cases[0]['input_data'], '2 3')
+        self.assertEqual(cases[1]['score'], 10)
+
+    def test_team_problem_rejects_invalid_test_case_zip(self):
+        team = Team.objects.create(name='Invalid zip team', owner=self.owner)
+        TeamMembership.objects.create(
+            team=team,
+            user=self.owner,
+            role=TeamMembership.OWNER,
+        )
+        self.client.force_authenticate(self.owner)
+
+        response = self.client.post(
+            f'/teams/{team.id}/problems/add/',
+            {
+                'title': 'Invalid problem',
+                'description': 'Invalid archive.',
+                'test_case_file': SimpleUploadedFile(
+                    'broken.zip',
+                    b'not a zip file',
+                    content_type='application/zip',
+                ),
+            },
+            format='multipart',
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(Problem.objects.count(), 0)
 
     def _attach_message_group(self, team):
         group = MessageGroup.objects.create(name=team.name, owner=self.owner)

@@ -83,32 +83,27 @@ invitation; successful use returns `201 {"team_id":12,"joined":true}`.
 | `POST` | `/teams/<team_id>/problem-lists/<list_id>/entries/` | Owner or `manage_problem_sets` |
 | `DELETE` | `/teams/<team_id>/problem-lists/<list_id>/entries/<entry_id>/` | Owner or `manage_problem_sets` |
 
-Add a problem by referencing an existing problem:
+Add an existing problem by referencing its ID. This request is JSON:
 
 ```json
 {"problem_id": 123}
 ```
 
-Or create a team-owned problem:
+Or create a team-owned problem with `multipart/form-data`. The `test_case_file`
+field must be a ZIP archive:
 
-```json
-{
-  "title": "Sum",
-  "description": "Add two integers.",
-  "difficulty": "Easy",
-  "time_limit_ms": 1000,
-  "memory_limit_mb": 256,
-  "test_cases": [
-    {"input_data":"2 3","expected_output":"5","score":10}
-  ]
-}
+```http
+POST /teams/<team_id>/problems/add/
+Content-Type: multipart/form-data
 ```
 
-Each problem requires 1–2000 test cases. Test-case fields are `input_data`
-and `expected_output` (strings), with optional nonnegative `score`,
-`time_limit_ms`, and `memory_limit_mb`; memory is 0 (inherit) or 17–2047 MiB.
-The response contains the team problem ID, source problem ID, title,
-difficulty, and creation time.
+Multipart fields: `title`, `description`, `test_case_file` (required), and
+optional `difficulty`, `time_limit_ms`, `memory_limit_mb`. The ZIP must contain
+numbered `.in`/`.out` pairs, and may include `manifest.json` or subtask
+directories with `config.yml`; the same format, score/limit options, and
+archive restrictions documented in `problems/api.md` apply. Invalid archives
+return `400` and do not create a problem. The response contains the team
+problem ID, source problem ID, title, difficulty, and creation time.
 
 Problem-list creation accepts `title` and optional `description`. Entry
 creation accepts `{"team_problem_id":1,"order":0}`. List details return the

@@ -43,6 +43,7 @@ INSTALLED_APPS = [
     'django.contrib.sessions',
     'django.contrib.messages',
     'django.contrib.staticfiles',
+    'channels',
     'user',
     'rest_framework',
     'rest_framework_simplejwt',
@@ -89,6 +90,7 @@ TEMPLATES = [
 ]
 
 WSGI_APPLICATION = 'oj_server.wsgi.application'
+ASGI_APPLICATION = 'oj_server.asgi.application'
 
 
 # Database

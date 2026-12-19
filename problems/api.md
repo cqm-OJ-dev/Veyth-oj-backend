@@ -1,7 +1,8 @@
 # Problem test-case archive format
 
 Problem test-case ZIP files are uploaded through the Django admin
-`ProblemTestCaseSet` form. A legacy flat archive remains supported:
+`ProblemTestCaseSet` form or the team problem creation endpoint
+`POST /teams/<team_id>/problems/add/`. A legacy flat archive remains supported:
 
 ```text
 1.in

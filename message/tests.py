@@ -1,6 +1,16 @@
+import asyncio
+import base64
+import json
+from io import BytesIO
+import zipfile
+
 from django.contrib.auth import get_user_model
-from django.test import TestCase
+from django.test import TestCase, TransactionTestCase
 from rest_framework.test import APIClient
+from asgiref.sync import async_to_sync
+from oj_server.asgi import application
+from problems.models import ProblemTestCaseSet
+from team.models import Team, TeamMembership
 
 from .models import (
     Conversation,
@@ -292,3 +302,141 @@ class MessageGroupApiTests(TestCase):
         self.assertEqual(deleted.status_code, 204)
         self.assertFalse(MessageGroup.objects.filter(id=group_id).exists())
         self.assertFalse(GroupMessage.objects.filter(group_id=group_id).exists())
+
+
+class APIWebSocketTests(TransactionTestCase):
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(
+            username='ws-user',
+            password='Websocket-pass-123!',
+            email='ws-user@example.com',
+        )
+
+    def _request(self, request_data):
+        async def make_request():
+            incoming = asyncio.Queue()
+            await incoming.put({'type': 'websocket.connect'})
+            await incoming.put({
+                'type': 'websocket.receive',
+                'text': json.dumps(request_data),
+            })
+            await incoming.put({'type': 'websocket.disconnect', 'code': 1000})
+            outgoing = []
+
+            async def receive():
+                return await incoming.get()
+
+            async def send(message):
+                outgoing.append(message)
+
+            await application(
+                {
+                    'type': 'websocket',
+                    'asgi': {'version': '3.0', 'spec_version': '2.3'},
+                    'http_version': '1.1',
+                    'scheme': 'ws',
+                    'path': '/ws/api/',
+                    'raw_path': b'/ws/api/',
+                    'query_string': b'',
+                    'headers': [
+                        (b'host', b'testserver'),
+                        (b'origin', b'http://localhost:3000'),
+                    ],
+                    'client': ('127.0.0.1', 12345),
+                    'server': ('testserver', 80),
+                    'subprotocols': [],
+                },
+                receive,
+                send,
+            )
+            response = next(
+                event for event in outgoing
+                if event['type'] == 'websocket.send'
+            )
+            return json.loads(response['text'])
+
+        return async_to_sync(make_request)()
+
+    def test_websocket_routes_http_get_and_preserves_http_response(self):
+        response = self._request({
+            'id': 'public-contests',
+            'method': 'GET',
+            'path': '/contest/',
+        })
+
+        self.assertEqual(response['id'], 'public-contests')
+        self.assertEqual(response['status'], 200)
+        self.assertEqual(response['body']['count'], 0)
+
+    def test_websocket_routes_json_post_and_authenticated_api_calls(self):
+        login = self._request({
+            'id': 'login',
+            'method': 'POST',
+            'path': '/api/auth/login/',
+            'body': {
+                'username': 'ws-user',
+                'password': 'Websocket-pass-123!',
+            },
+        })
+
+        self.assertEqual(login['status'], 200)
+        access_token = login['body']['access']
+        profile = self._request({
+            'id': 'profile',
+            'method': 'GET',
+            'path': '/api/me/profile/',
+            'headers': {'Authorization': f'Bearer {access_token}'},
+        })
+
+        self.assertEqual(profile['id'], 'profile')
+        self.assertEqual(profile['status'], 200)
+        self.assertEqual(profile['body']['username'], self.user.username)
+
+    def test_websocket_supports_multipart_upload_requests(self):
+        team = Team.objects.create(
+            name='WebSocket upload team',
+            owner=self.user,
+        )
+        TeamMembership.objects.create(
+            team=team,
+            user=self.user,
+            role=TeamMembership.OWNER,
+        )
+        login = self._request({
+            'id': 'upload-login',
+            'method': 'POST',
+            'path': '/api/auth/login/',
+            'body': {
+                'username': 'ws-user',
+                'password': 'Websocket-pass-123!',
+            },
+        })
+        archive_buffer = BytesIO()
+        with zipfile.ZipFile(archive_buffer, 'w') as archive:
+            archive.writestr('1.in', '2 3')
+            archive.writestr('1.out', '5')
+
+        response = self._request({
+            'id': 'team-upload',
+            'method': 'POST',
+            'path': f'/teams/{team.pk}/problems/add/',
+            'headers': {
+                'Authorization': f"Bearer {login['body']['access']}",
+            },
+            'body_format': 'multipart',
+            'body': {
+                'title': 'Uploaded problem',
+                'description': 'Multipart body transport',
+                'test_case_file': {
+                    'filename': 'cases.zip',
+                    'content_type': 'application/zip',
+                    'base64': base64.b64encode(
+                        archive_buffer.getvalue(),
+                    ).decode('ascii'),
+                },
+            },
+        })
+
+        self.assertEqual(response['id'], 'team-upload')
+        self.assertEqual(response['status'], 201, response)
+        self.assertEqual(ProblemTestCaseSet.objects.count(), 1)

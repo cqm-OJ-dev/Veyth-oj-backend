@@ -190,3 +190,7 @@
 ```json
 {"unread_count": 4}
 ```
+
+All existing REST APIs are also available over WebSocket at `/ws/api/`.
+See [`websocket_api.md`](../websocket_api.md) for the request/response
+protocol, authentication, multipart file upload, and ASGI deployment details.

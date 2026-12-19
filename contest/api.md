@@ -20,12 +20,30 @@ Authorization: Bearer <access_token>
 | `POST` | `/contest/<contest_id>/problems/manage/` | Staff, team owner, or `manage_contests` |
 | `DELETE` | `/contest/<contest_id>/problems/<problem_id>/` | Staff, team owner, or `manage_contests` |
 
-Contest fields include `title`, `description`, `start_time`, `end_time`,
-`contest_format` (`OI`, `ICPC`, `IOI`, `LEDOU`), `access_type` (`public`,
-`team_invite`), `team_id`, `is_public`, and `require_registration`. Status is
-`Upcoming`, `Running`, or `Ended`. A team contest is created through
-`POST /teams/<team_id>/contests/`; staff can create a regular contest through
-`POST /contest/`.
+Regular contests can set their format on creation and update it later:
+
+```json
+{
+  "title": "Weekly OI",
+  "description": "Open programming contest",
+  "start_time": "2026-12-20T10:00:00Z",
+  "end_time": "2026-12-20T12:00:00Z",
+  "contest_format": "OI",
+  "access_type": "public",
+  "is_public": true,
+  "require_registration": true
+}
+```
+
+`contest_format` accepts `OI`, `ICPC`, `IOI`, or `LEDOU` and defaults to
+`ICPC`. It is writable in both `POST /contest/` and `PATCH
+/contest/<contest_id>/`. The regular contest endpoint is staff-only and
+supports public contests. Team invitation contests must be created with
+`POST /teams/<team_id>/contests/`, which also accepts `contest_format`.
+Available contest fields are `title`, `description`, `start_time`, `end_time`,
+`contest_format`, `access_type` (`public` or `team_invite`), `is_public`, and
+`require_registration`; `team_id` is returned read-only. End time must be
+later than start time. Status is `Upcoming`, `Running`, or `Ended`.
 
 Add a contest problem with `{"problem_id":123,"label":"A","order":1}`. Labels
 must be unique within the contest. Contest problem responses include its ID,

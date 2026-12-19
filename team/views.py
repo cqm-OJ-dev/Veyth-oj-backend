@@ -13,7 +13,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from message.models import MessageGroup
-from problems.models import Example, Problem, TestCase
+from problems.models import Problem, ProblemTestCaseSet
 
 from .models import (
     Team,
@@ -495,12 +495,6 @@ class TeamProblemCreateView(APIView):
         if 'problem_id' in data:
             problem = get_object_or_404(Problem, pk=data['problem_id'])
         else:
-            cases = data['test_cases']
-            if len(cases) > 2000:
-                return Response(
-                    {'error': '每题最多支持 2000 个测试点'},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
             with transaction.atomic():
                 problem = Problem.objects.create(
                     title=data['title'],
@@ -509,30 +503,10 @@ class TeamProblemCreateView(APIView):
                     time_limit_ms=data.get('time_limit_ms', 1000),
                     memory_limit_mb=data.get('memory_limit_mb', 256),
                 )
-                for order, case in enumerate(cases, start=1):
-                    try:
-                        score = int(case.get('score', 10))
-                        time_limit = int(case.get('time_limit_ms', 0))
-                        memory_limit = int(case.get('memory_limit_mb', 0))
-                    except (TypeError, ValueError):
-                        return Response(
-                            {'error': f'测试点 {order} 的 score/time_limit_ms/memory_limit_mb 必须为整数'},
-                            status=status.HTTP_400_BAD_REQUEST,
-                        )
-                    if min(score, time_limit, memory_limit) < 0:
-                        return Response(
-                            {'error': f'测试点 {order} 的 score/time_limit_ms/memory_limit_mb 不能为负数'},
-                            status=status.HTTP_400_BAD_REQUEST,
-                        )
-                    TestCase.objects.create(
-                        problem=problem,
-                        order=order,
-                        input_data=case['input_data'],
-                        expected_output=case['expected_output'],
-                        score=score,
-                        time_limit_ms=time_limit,
-                        memory_limit_mb=memory_limit,
-                    )
+                ProblemTestCaseSet.objects.create(
+                    problem=problem,
+                    test_case_file=data['test_case_file'],
+                )
         team_problem, created = TeamProblem.objects.get_or_create(
             team=team,
             problem=problem,

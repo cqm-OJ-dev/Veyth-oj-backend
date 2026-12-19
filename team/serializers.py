@@ -1,5 +1,7 @@
 from rest_framework import serializers
 
+from problems.testcase_files import read_test_case_archive
+
 from .models import Team, TeamMembership
 
 
@@ -92,10 +94,9 @@ class TeamProblemCreateSerializer(serializers.Serializer):
     )
     time_limit_ms = serializers.IntegerField(min_value=1, required=False)
     memory_limit_mb = serializers.IntegerField(min_value=17, max_value=2047, required=False)
-    test_cases = serializers.ListField(
-        child=serializers.DictField(),
+    test_case_file = serializers.FileField(
         required=False,
-        allow_empty=False,
+        allow_empty_file=False,
     )
 
     def validate(self, attrs):
@@ -106,33 +107,30 @@ class TeamProblemCreateSerializer(serializers.Serializer):
                 'difficulty',
                 'time_limit_ms',
                 'memory_limit_mb',
-                'test_cases',
+                'test_case_file',
             }
             if content_fields.intersection(attrs):
                 raise serializers.ValidationError(
                     '引用公共题目时不能同时提交新题目内容。'
                 )
-        elif not all(key in attrs for key in ('title', 'description', 'test_cases')):
+        elif not all(
+            key in attrs
+            for key in ('title', 'description', 'test_case_file')
+        ):
             raise serializers.ValidationError(
-                '创建题目必须提供 title、description 和 test_cases，或只提供 problem_id。'
+                '创建题目必须提供 title、description 和 test_case_file，或只提供 problem_id。'
             )
-        for index, case in enumerate(attrs.get('test_cases', []), start=1):
-            if not isinstance(case.get('input_data'), str) or not isinstance(
-                case.get('expected_output'), str
-            ):
-                raise serializers.ValidationError(
-                    {'test_cases': f'第 {index} 个测试点必须提供字符串 input_data 和 expected_output。'}
-                )
-            for field in ('score', 'time_limit_ms', 'memory_limit_mb'):
-                value = case.get(field, 0)
-                if isinstance(value, bool) or not isinstance(value, int) or value < 0:
-                    raise serializers.ValidationError({
-                        'test_cases': f'第 {index} 个测试点的 {field} 必须是非负整数。'
-                    })
-            if case.get('memory_limit_mb', 0) not in (0, *range(17, 2048)):
+        test_case_file = attrs.get('test_case_file')
+        if test_case_file:
+            position = test_case_file.tell()
+            try:
+                read_test_case_archive(test_case_file)
+            except ValueError as error:
                 raise serializers.ValidationError({
-                    'test_cases': f'第 {index} 个测试点 memory_limit_mb 必须为 0 或 17 至 2047。'
-                })
+                    'test_case_file': str(error),
+                }) from error
+            finally:
+                test_case_file.seek(position)
         return attrs
 
 

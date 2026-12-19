@@ -64,6 +64,10 @@ class ContestProblemSerializer(serializers.ModelSerializer):
 
 
 class ContestSerializer(serializers.ModelSerializer):
+    contest_format = serializers.ChoiceField(
+        choices=[value for value, _ in Contest.FORMAT_CHOICES],
+        default=Contest.FORMAT_ICPC,
+    )
     status = serializers.CharField(read_only=True)
     problem_count = serializers.IntegerField(read_only=True, default=0)
     problems = ContestProblemSerializer(
@@ -82,6 +86,31 @@ class ContestSerializer(serializers.ModelSerializer):
             'created_at', 'updated_at',
         ]
         read_only_fields = ['created_by', 'created_at', 'updated_at']
+
+    def validate(self, attrs):
+        start_time = attrs.get(
+            'start_time',
+            getattr(self.instance, 'start_time', None),
+        )
+        end_time = attrs.get(
+            'end_time',
+            getattr(self.instance, 'end_time', None),
+        )
+        if start_time and end_time and end_time <= start_time:
+            raise serializers.ValidationError(
+                {'end_time': '结束时间必须晚于开始时间。'}
+            )
+
+        access_type = attrs.get(
+            'access_type',
+            getattr(self.instance, 'access_type', Contest.ACCESS_PUBLIC),
+        )
+        team_id = getattr(self.instance, 'team_id', None)
+        if access_type == Contest.ACCESS_TEAM_INVITE and not team_id:
+            raise serializers.ValidationError({
+                'access_type': '普通比赛不能设置为团队邀请赛，请通过团队比赛接口创建。'
+            })
+        return attrs
 
 
 class ContestListCreateView(generics.ListCreateAPIView):

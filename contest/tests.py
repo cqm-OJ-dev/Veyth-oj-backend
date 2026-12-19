@@ -41,6 +41,47 @@ class ContestApiTests(TestCase):
             order=1,
         )
 
+    def test_staff_can_set_format_when_creating_regular_contest(self):
+        staff_user = get_user_model().objects.create_user(
+            username='contest-admin',
+            password='Strong-pass-789!',
+            is_staff=True,
+        )
+        self.client.force_authenticate(staff_user)
+        start_time = timezone.now() + timedelta(days=1)
+        payload = {
+            'title': 'OI Challenge',
+            'description': 'Regular public contest',
+            'start_time': start_time.isoformat(),
+            'end_time': (start_time + timedelta(hours=2)).isoformat(),
+            'contest_format': Contest.FORMAT_OI,
+        }
+
+        response = self.client.post('/contest/', payload, format='json')
+
+        self.assertEqual(response.status_code, 201, response.data)
+        contest = Contest.objects.get(pk=response.data['id'])
+        self.assertEqual(contest.contest_format, Contest.FORMAT_OI)
+        self.assertEqual(response.data['contest_format'], Contest.FORMAT_OI)
+
+    def test_regular_contest_format_can_be_updated(self):
+        staff_user = get_user_model().objects.create_user(
+            username='contest-admin-update',
+            password='Strong-pass-789!',
+            is_staff=True,
+        )
+        self.client.force_authenticate(staff_user)
+
+        response = self.client.patch(
+            f'/contest/{self.contest.id}/',
+            {'contest_format': Contest.FORMAT_IOI},
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, 200, response.data)
+        self.contest.refresh_from_db()
+        self.assertEqual(self.contest.contest_format, Contest.FORMAT_IOI)
+
     def test_registration_and_cancel(self):
         self.client.force_authenticate(self.user)
 
