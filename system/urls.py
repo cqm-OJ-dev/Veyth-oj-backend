@@ -4,5 +4,6 @@ from . import views
 urlpatterns = [
     path('desktop/icons', views.desktop_icons, name='desktop-icons'),
     path('desktop/files', views.desktop_files, name='desktop-files'),
+    path('desktop/preference', views.desktop_preference, name='desktop-preference'),
     path('desktop/files/<int:file_id>', views.desktop_file_detail, name='desktop-file-detail'),
 ]

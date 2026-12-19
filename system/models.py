@@ -65,3 +65,18 @@ class DesktopFile(models.Model):
 
     def __str__(self):
         return f'{self.user_id}:{self.name}({self.kind})'
+
+
+class DesktopPreference(models.Model):
+    """桌面个性化设置（按用户单例）：壁纸等。"""
+    user = models.OneToOneField(
+        'user.User', on_delete=models.CASCADE, related_name='desktop_preference'
+    )
+    wallpaper = models.CharField('壁纸', max_length=200, blank=True, default='default')
+
+    class Meta:
+        verbose_name = '桌面偏好'
+        verbose_name_plural = '桌面偏好'
+
+    def __str__(self):
+        return f'{self.user_id}:{self.wallpaper}'

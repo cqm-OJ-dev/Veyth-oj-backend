@@ -151,3 +151,20 @@ def desktop_file_detail(request, file_id):
         'id': f.id, 'name': f.name, 'kind': f.kind,
         'parent': f.parent_id, 'content': f.content, 'x': f.x, 'y': f.y,
     }})
+
+
+@api_view(['GET', 'PUT', 'PATCH'])
+@permission_classes([IsAuthenticated])
+def desktop_preference(request):
+    """当前用户的桌面偏好（壁纸）。GET 读取，PUT/PATCH 保存。"""
+    from .models import DesktopPreference
+    pref, _ = DesktopPreference.objects.get_or_create(user=request.user)
+    if request.method == 'GET':
+        return Response({'ok': True, 'wallpaper': pref.wallpaper or 'default'})
+    wallpaper = request.data.get('wallpaper')
+    if wallpaper is None:
+        return Response({'ok': False, 'error': 'wallpaper is required'},
+                        status=status.HTTP_400_BAD_REQUEST)
+    pref.wallpaper = str(wallpaper)[:200]
+    pref.save()
+    return Response({'ok': True, 'wallpaper': pref.wallpaper})
