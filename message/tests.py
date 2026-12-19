@@ -381,16 +381,36 @@ class APIWebSocketTests(TransactionTestCase):
 
         self.assertEqual(login['status'], 200)
         access_token = login['body']['access']
+        unauthorized = self._request({
+            'id': 'unread-without-token',
+            'method': 'GET',
+            'path': '/messages/unread-count/',
+        })
+        self.assertEqual(unauthorized['status'], 401)
+
         profile = self._request({
             'id': 'profile',
             'method': 'GET',
             'path': '/api/me/profile/',
-            'headers': {'Authorization': f'Bearer {access_token}'},
+            'headers': [['Authorization', f'Bearer {access_token}']],
         })
 
         self.assertEqual(profile['id'], 'profile')
         self.assertEqual(profile['status'], 200)
         self.assertEqual(profile['body']['username'], self.user.username)
+        self.assertTrue(all(
+            isinstance(header, list) and len(header) == 2
+            for header in profile['headers']
+        ))
+
+        unread = self._request({
+            'id': 'unread-with-token',
+            'method': 'GET',
+            'path': '/messages/unread-count/',
+            'headers': [['Authorization', f'Bearer {access_token}']],
+        })
+        self.assertEqual(unread['status'], 200)
+        self.assertEqual(unread['body'], {'unread_count': 0})
 
     def test_websocket_supports_multipart_upload_requests(self):
         team = Team.objects.create(

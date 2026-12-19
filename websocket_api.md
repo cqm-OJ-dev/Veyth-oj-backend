@@ -40,7 +40,7 @@ Each WebSocket message is a JSON object:
 | `method` | Yes | `GET`, `POST`, `PUT`, `PATCH`, `DELETE`, `OPTIONS`, or `HEAD` |
 | `path` | Yes | Absolute in-app API path. Do not include query or fragment here |
 | `query` | No | Query string or object; object values may be arrays |
-| `headers` | No | HTTP headers; `Host`, `Content-Length`, and hop-by-hop headers are generated or rejected |
+| `headers` | No | HTTP headers as an object or `[name, value]` pairs; `Host`, `Content-Length`, and hop-by-hop headers are generated or rejected |
 | `body` | No | JSON by default; `body_format` may be `form` or `multipart` |
 | `body_base64` | No | Raw request body encoded as Base64, for requests requiring exact bytes; mutually exclusive with `body` |
 
@@ -100,7 +100,7 @@ is returned as a string; non-UTF-8 binary bodies use `body_base64`.
   "id": "request-1",
   "status": 200,
   "headers": [
-    {"name": "Content-Type", "value": "application/json"}
+    ["Content-Type", "application/json"]
   ],
   "body": {
     "id": 8,

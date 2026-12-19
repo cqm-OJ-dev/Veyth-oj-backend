@@ -152,10 +152,23 @@ class APIWebSocketConsumer(AsyncJsonWebsocketConsumer):
         return connection_headers
 
     def _build_headers(self, headers):
-        if not isinstance(headers, dict):
-            raise ValueError('headers 必须是对象。')
+        if isinstance(headers, dict):
+            items = headers.items()
+        elif isinstance(headers, list):
+            items = []
+            for entry in headers:
+                if (
+                    not isinstance(entry, (list, tuple))
+                    or len(entry) != 2
+                ):
+                    raise ValueError(
+                        'headers 数组的每一项必须是 [name, value]。'
+                    )
+                items.append(entry)
+        else:
+            raise ValueError('headers 必须是对象或 [name, value] 数组。')
         result = []
-        for name, value in headers.items():
+        for name, value in items:
             if not isinstance(name, str) or not TOKEN_RE.fullmatch(name):
                 raise ValueError('请求头名称无效。')
             normalized_name = name.lower()
@@ -292,17 +305,14 @@ class APIWebSocketConsumer(AsyncJsonWebsocketConsumer):
 
     def _format_response(self, request_id, response_status, raw_headers, body):
         headers = [
-            {
-                'name': name.decode('latin-1'),
-                'value': value.decode('latin-1'),
-            }
+            [name.decode('latin-1'), value.decode('latin-1')]
             for name, value in raw_headers
         ]
         content_type = next(
             (
-                header['value']
-                for header in headers
-                if header['name'].lower() == 'content-type'
+                value
+                for name, value in headers
+                if name.lower() == 'content-type'
             ),
             '',
         )
