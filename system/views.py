@@ -1,6 +1,5 @@
 import os
 
-from django.db.models import Q
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
@@ -14,6 +13,46 @@ def _safe_name(name):
     name = str(name or '').strip()
     name = name.replace('/', '').replace('\\', '').replace('\x00', '')
     return name[:255]
+
+
+def _parse_parent_id(value):
+    if value in (None, ''):
+        return None
+    try:
+        parent_id = int(value)
+    except (TypeError, ValueError):
+        return False
+    return parent_id if parent_id > 0 else False
+
+
+def _serialize_desktop_file(file_obj):
+    return {
+        'id': file_obj.id,
+        'name': file_obj.name,
+        'kind': file_obj.kind,
+        'parent': file_obj.parent_id,
+        'content': file_obj.content if file_obj.kind == 'file' else '',
+        'x': file_obj.x,
+        'y': file_obj.y,
+        'created_at': file_obj.created_at.isoformat(),
+        'updated_at': file_obj.updated_at.isoformat(),
+    }
+
+
+def _parse_position(value, field):
+    try:
+        return int(value or 0)
+    except (TypeError, ValueError) as error:
+        raise ValueError(f'{field} must be an integer') from error
+
+
+def _would_create_parent_cycle(file_obj, parent):
+    ancestor = parent
+    while ancestor is not None:
+        if ancestor.pk == file_obj.pk:
+            return True
+        ancestor = ancestor.parent
+    return False
 
 
 @api_view(['GET', 'POST'])
@@ -57,18 +96,28 @@ def desktop_files(request):
     """GET 列出当前用户桌面文件；POST 新建文件/文件夹。"""
     user = request.user
     if request.method == 'GET':
-        parent_id = request.query_params.get('parent')
+        parent_id = _parse_parent_id(request.query_params.get('parent'))
+        if parent_id is False:
+            return Response(
+                {'ok': False, 'error': 'invalid parent folder'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
         qs = DesktopFile.objects.filter(user=user)
-        if parent_id:
-            qs = qs.filter(parent_id=parent_id)
-        else:
+        if parent_id is None:
             qs = qs.filter(parent__isnull=True)
-        files = [{
-            'id': f.id, 'name': f.name, 'kind': f.kind,
-            'parent': f.parent_id, 'content': f.content if f.kind == 'file' else '',
-            'x': f.x, 'y': f.y,
-            'created_at': f.created_at.isoformat(),
-        } for f in qs]
+        else:
+            parent = DesktopFile.objects.filter(
+                id=parent_id,
+                user=user,
+                kind='folder',
+            ).first()
+            if parent is None:
+                return Response(
+                    {'ok': False, 'error': 'parent folder not found'},
+                    status=status.HTTP_404_NOT_FOUND,
+                )
+            qs = qs.filter(parent=parent)
+        files = [_serialize_desktop_file(file_obj) for file_obj in qs]
         return Response({'ok': True, 'files': files})
 
     name = _safe_name(request.data.get('name'))
@@ -80,9 +129,14 @@ def desktop_files(request):
         return Response({'ok': False, 'error': 'invalid kind'},
                         status=status.HTTP_400_BAD_REQUEST)
 
-    parent_id = request.data.get('parent')
+    parent_id = _parse_parent_id(request.data.get('parent'))
+    if parent_id is False:
+        return Response(
+            {'ok': False, 'error': 'invalid parent folder'},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
     parent = None
-    if parent_id:
+    if parent_id is not None:
         parent = DesktopFile.objects.filter(id=parent_id, user=user, kind='folder').first()
         if not parent:
             return Response({'ok': False, 'error': 'parent folder not found'},
@@ -96,16 +150,33 @@ def desktop_files(request):
         name = f'{stem} ({n}){ext}'
         n += 1
 
-    f = DesktopFile.objects.create(
-        user=user, name=name, kind=kind, parent=parent,
-        content='' if kind == 'folder' else str(request.data.get('content', '')),
-        x=int(request.data.get('x', 0) or 0),
-        y=int(request.data.get('y', 0) or 0),
+    content = request.data.get('content', '')
+    if not isinstance(content, str):
+        return Response(
+            {'ok': False, 'error': 'content must be a string'},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+    try:
+        x = _parse_position(request.data.get('x', 0), 'x')
+        y = _parse_position(request.data.get('y', 0), 'y')
+    except ValueError as error:
+        return Response(
+            {'ok': False, 'error': str(error)},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    file_obj = DesktopFile.objects.create(
+        user=user,
+        name=name,
+        kind=kind,
+        parent=parent,
+        content='' if kind == 'folder' else content,
+        x=x,
+        y=y,
     )
-    return Response({'ok': True, 'file': {
-        'id': f.id, 'name': f.name, 'kind': f.kind,
-        'parent': f.parent_id, 'content': f.content, 'x': f.x, 'y': f.y,
-    }})
+    return Response(
+        {'ok': True, 'file': _serialize_desktop_file(file_obj)}
+    )
 
 
 @api_view(['GET', 'PUT', 'PATCH', 'DELETE'])
@@ -113,44 +184,85 @@ def desktop_files(request):
 def desktop_file_detail(request, file_id):
     """单个桌面文件的读取 / 改名 / 存内容 / 移动位置 / 删除。"""
     user = request.user
-    f = DesktopFile.objects.filter(id=file_id, user=user).first()
-    if not f:
+    file_obj = DesktopFile.objects.filter(id=file_id, user=user).first()
+    if not file_obj:
         return Response({'ok': False, 'error': 'not found'},
                         status=status.HTTP_404_NOT_FOUND)
 
     if request.method == 'GET':
-        return Response({'ok': True, 'file': {
-            'id': f.id, 'name': f.name, 'kind': f.kind,
-            'parent': f.parent_id, 'content': f.content,
-            'x': f.x, 'y': f.y,
-        }})
+        return Response(
+            {'ok': True, 'file': _serialize_desktop_file(file_obj)}
+        )
 
     if request.method == 'DELETE':
-        f.delete()  # 级联删除子文件
+        file_obj.delete()  # 级联删除子文件
         return Response({'ok': True})
 
     # PUT / PATCH：部分更新
     if 'name' in request.data:
         nm = _safe_name(request.data.get('name'))
-        if nm:
-            f.name = nm
-    if 'content' in request.data and f.kind == 'file':
-        f.content = str(request.data.get('content') or '')
+        if not nm:
+            return Response(
+                {'ok': False, 'error': 'name is required'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        file_obj.name = nm
+    if 'content' in request.data and file_obj.kind == 'file':
+        content = request.data.get('content')
+        if not isinstance(content, str):
+            return Response(
+                {'ok': False, 'error': 'content must be a string'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        file_obj.content = content
+    if 'parent' in request.data:
+        parent_id = _parse_parent_id(request.data.get('parent'))
+        if parent_id is False:
+            return Response(
+                {'ok': False, 'error': 'invalid parent folder'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        parent = None
+        if parent_id is not None:
+            parent = DesktopFile.objects.filter(
+                id=parent_id,
+                user=user,
+                kind='folder',
+            ).first()
+            if parent is None:
+                return Response(
+                    {'ok': False, 'error': 'parent folder not found'},
+                    status=status.HTTP_404_NOT_FOUND,
+                )
+            if file_obj.kind == 'folder' and _would_create_parent_cycle(
+                file_obj,
+                parent,
+            ):
+                return Response(
+                    {'ok': False, 'error': 'cannot move a folder into itself or its descendants'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+        file_obj.parent = parent
     if 'x' in request.data:
         try:
-            f.x = int(request.data.get('x'))
+            file_obj.x = _parse_position(request.data.get('x'), 'x')
         except (TypeError, ValueError):
-            pass
+            return Response(
+                {'ok': False, 'error': 'x must be an integer'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
     if 'y' in request.data:
         try:
-            f.y = int(request.data.get('y'))
+            file_obj.y = _parse_position(request.data.get('y'), 'y')
         except (TypeError, ValueError):
-            pass
-    f.save()
-    return Response({'ok': True, 'file': {
-        'id': f.id, 'name': f.name, 'kind': f.kind,
-        'parent': f.parent_id, 'content': f.content, 'x': f.x, 'y': f.y,
-    }})
+            return Response(
+                {'ok': False, 'error': 'y must be an integer'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+    file_obj.save()
+    return Response(
+        {'ok': True, 'file': _serialize_desktop_file(file_obj)}
+    )
 
 
 @api_view(['GET', 'PUT', 'PATCH'])
