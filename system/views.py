@@ -1,7 +1,7 @@
 import os
 
 from rest_framework.decorators import api_view, permission_classes
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import IsAuthenticated, AllowAny
 from rest_framework.response import Response
 from rest_framework import status
 
@@ -280,3 +280,39 @@ def desktop_preference(request):
     pref.wallpaper = str(wallpaper)[:200]
     pref.save()
     return Response({'ok': True, 'wallpaper': pref.wallpaper})
+
+
+@api_view(['GET', 'PUT', 'PATCH'])
+@permission_classes([AllowAny])
+def site_settings(request):
+    """站点设置（公开读，superuser 写）：管理平台开关与加载动画自定义 Logo。"""
+    from .models import SiteSettings
+
+    try:
+        s = SiteSettings.get_solo()
+    except Exception:
+        if request.method == 'GET':
+            return Response({'ok': True, 'admin_enabled': True, 'loading_logo': ''})
+        return Response({'ok': False, 'error': '站点设置未就绪'}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+
+    if request.method == 'GET':
+        return Response({
+            'ok': True,
+            'admin_enabled': bool(s.admin_enabled),
+            'loading_logo': getattr(s, 'loading_logo', '') or '',
+        })
+
+    if not (request.user and getattr(request.user, 'is_superuser', False)):
+        return Response({'ok': False, 'error': '仅超级管理员可修改站点设置'},
+                        status=status.HTTP_403_FORBIDDEN)
+
+    if 'admin_enabled' in request.data:
+        s.admin_enabled = bool(request.data.get('admin_enabled'))
+    if 'loading_logo' in request.data:
+        logo = str(request.data.get('loading_logo') or '').strip()[:500]
+        if logo and not (logo.startswith(('http://', 'https://', '/', 'data:image/'))):
+            return Response({'ok': False, 'error': 'Logo 需为 http(s) 链接、站内路径或 data:image'},
+                            status=status.HTTP_400_BAD_REQUEST)
+        s.loading_logo = logo
+    s.save()
+    return Response({'ok': True, 'admin_enabled': bool(s.admin_enabled), 'loading_logo': s.loading_logo})
