@@ -95,15 +95,25 @@ class AdminSendNotificationView(APIView):
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
         User = get_user_model()
-        users = User.objects.filter(id__in=data['user_ids'], is_active=True)
+        requested_ids = data.get('user_ids', [])
+        requested_usernames = data.get('usernames', [])
+        users = User.objects.filter(
+            Q(id__in=requested_ids)
+            | Q(username__in=requested_usernames),
+            is_active=True,
+        )
         users_by_id = {user.id: user for user in users}
-        missing_ids = sorted(set(data['user_ids']) - set(users_by_id))
-        if missing_ids:
+        found_usernames = {user.username for user in users_by_id.values()}
+        missing_ids = sorted(set(requested_ids) - set(users_by_id))
+        missing_usernames = sorted(set(requested_usernames) - found_usernames)
+        if missing_ids or missing_usernames:
+            error = {'error': '部分用户不存在或已停用'}
+            if missing_ids:
+                error['user_ids'] = missing_ids
+            if missing_usernames:
+                error['usernames'] = missing_usernames
             return Response(
-                {
-                    'error': '部分用户不存在或已停用',
-                    'user_ids': missing_ids,
-                },
+                error,
                 status=status.HTTP_400_BAD_REQUEST,
             )
 

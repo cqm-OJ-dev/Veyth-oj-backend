@@ -46,12 +46,30 @@ class AdminSendNotificationSerializer(serializers.Serializer):
     link = serializers.URLField(required=False, allow_blank=True)
     user_ids = serializers.ListField(
         child=serializers.IntegerField(min_value=1),
-        allow_empty=False,
+        required=False,
+        max_length=10000,
+    )
+    usernames = serializers.ListField(
+        child=serializers.CharField(max_length=150, allow_blank=False),
+        required=False,
         max_length=10000,
     )
 
     def validate_user_ids(self, user_ids):
         return list(dict.fromkeys(user_ids))
+
+    def validate_usernames(self, usernames):
+        normalized = [username.strip() for username in usernames]
+        if any(not username for username in normalized):
+            raise serializers.ValidationError('用户名不能为空。')
+        return list(dict.fromkeys(normalized))
+
+    def validate(self, attrs):
+        if not attrs.get('user_ids') and not attrs.get('usernames'):
+            raise serializers.ValidationError(
+                {'user_ids': '请至少提供一个 user_id 或 username。'}
+            )
+        return attrs
 
 
 class AdminNotificationRecipientSerializer(serializers.ModelSerializer):

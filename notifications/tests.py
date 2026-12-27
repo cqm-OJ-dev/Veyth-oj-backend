@@ -67,6 +67,64 @@ class NotificationApiTests(TestCase):
             {self.user.id, self.other_user.id},
         )
 
+    def test_staff_can_send_notification_by_usernames(self):
+        self.client.force_authenticate(self.admin)
+
+        response = self.client.post(
+            '/notifications/admin/send/',
+            {
+                'title': '用户名通知',
+                'body': '按用户名发送。',
+                'usernames': ['alice', 'bob', 'alice'],
+            },
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.data['recipient_count'], 2)
+        notification = Notification.objects.get(pk=response.data['id'])
+        self.assertEqual(
+            set(notification.recipients.values_list('user__username', flat=True)),
+            {'alice', 'bob'},
+        )
+
+    def test_staff_can_combine_user_ids_and_usernames_without_duplicate_recipients(self):
+        self.client.force_authenticate(self.admin)
+
+        response = self.client.post(
+            '/notifications/admin/send/',
+            {
+                'title': '混合收件人通知',
+                'body': 'ID 与用户名合并。',
+                'user_ids': [self.user.id],
+                'usernames': [' alice ', 'bob'],
+            },
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.data['recipient_count'], 2)
+        notification = Notification.objects.get(pk=response.data['id'])
+        self.assertEqual(notification.recipients.count(), 2)
+
+    def test_username_send_rejects_unknown_users_without_partial_delivery(self):
+        self.client.force_authenticate(self.admin)
+
+        response = self.client.post(
+            '/notifications/admin/send/',
+            {
+                'title': '用户名通知',
+                'body': '按用户名发送。',
+                'usernames': ['alice', 'unknown-user'],
+            },
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.data['usernames'], ['unknown-user'])
+        self.assertFalse(Notification.objects.exists())
+        self.assertFalse(NotificationRecipient.objects.exists())
+
     def test_non_staff_cannot_send_and_unknown_users_are_rejected_atomically(self):
         payload = {
             'title': 'Notice',
