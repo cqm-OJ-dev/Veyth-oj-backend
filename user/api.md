@@ -26,6 +26,35 @@ Authorization: System <system_api_token>
 python manage.py migrate --run-syncdb
 ```
 
+## 外部 Noco 用户创建同步
+
+`POST /api/auth/register/` 注册本地用户时，以及 GitHub OAuth 首次创建本地用户时，后端会额外请求配置的 Noco 用户创建 API。请求字段按本地用户数据填充：
+
+```json
+{
+  "email": "newuser@example.com",
+  "password": "<local password>",
+  "confirmPassword": "<same password>",
+  "nickname": "New User",
+  "username": "newuser",
+  "authenticator": "basic"
+}
+```
+
+GitHub 首次创建账号时，Noco 端使用后端生成的随机密码。此密码不返回给客户端。Noco 用户记录与本地用户不建立 ID 关联。
+
+通过进程环境变量配置 Noco API：
+
+| 环境变量 | 用途 | 默认值 |
+|---|---|---|
+| `NOCODB_USER_CREATE_URL` | 用户创建 API 地址 | `https://noco.cqiming.com/api/users:create` |
+| `NOCODB_AUTHORIZATION` | 原样传给 `Authorization` 请求头的凭证 | 未配置时跳过外部同步 |
+| `NOCODB_CREATE_RETRIES` | 请求总尝试次数 | `3` |
+| `NOCODB_REQUEST_TIMEOUT` | 单次请求超时秒数 | `5` |
+| `NOCODB_RETRY_DELAY` | 线性退避的初始秒数 | `0.5` |
+
+Noco 请求失败会重试；达到次数后只记录不含密码和凭证的错误摘要，并继续创建本地账号，不会保存外部关联或阻止注册。外部请求和本地数据库事务无法原子提交，因此网络超时发生在 Noco 已创建成功之后时，重试可能收到重复用户错误；这种错误最终会被记录，本地账号仍会创建。
+
 ## 管理员注销用户会话
 
 在 Django 管理后台的“用户”列表中选择一个或多个用户，然后使用“注销所选用户的所有有效会话”操作。此操作会立即使这些用户已签发的访问令牌失效，并将对应登录会话标记为已注销；列表中的“有效会话数”可用于确认当前登录状态。新登录会创建独立会话，未选中的用户不受影响。

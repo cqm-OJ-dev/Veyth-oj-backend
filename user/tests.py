@@ -1,8 +1,10 @@
 from django.contrib.auth import get_user_model
 from django.forms.models import model_to_dict
-from django.test import Client, TestCase
+from django.test import Client, TestCase, override_settings
 from django.urls import reverse
 from rest_framework.test import APIClient
+import requests
+from unittest.mock import Mock, patch
 
 from .models import UserLoginSession, UserSettings
 
@@ -207,3 +209,114 @@ class UserProfileAndSettingsApiTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, self.user.system_api_token)
         self.assertContains(response, '系统 API')
+
+    @override_settings(
+        NOCODB_AUTHORIZATION='test-secret',
+        NOCODB_USER_CREATE_URL='https://noco.example/api/users:create',
+        NOCODB_REQUEST_TIMEOUT=1,
+        NOCODB_CREATE_RETRIES=3,
+        NOCODB_RETRY_DELAY=0,
+    )
+    @patch('user.provisioning.requests.post')
+    def test_registration_provisions_external_user_with_mapped_fields(self, post):
+        response = requests.Response()
+        response.status_code = 201
+        post.return_value = response
+
+        result = self.client.post(
+            '/api/auth/register/',
+            {
+                'username': 'new-local-user',
+                'email': 'new@example.com',
+                'password': 'Strong-pass-456!',
+                'nickname': 'New Nickname',
+            },
+            format='json',
+        )
+
+        self.assertEqual(result.status_code, 201)
+        self.assertEqual(post.call_count, 1)
+        self.assertEqual(
+            post.call_args.args[0],
+            'https://noco.example/api/users:create',
+        )
+        self.assertEqual(post.call_args.kwargs['headers'], {
+            'Authorization': 'test-secret',
+            'Content-Type': 'application/json',
+        })
+        self.assertEqual(post.call_args.kwargs['json'], {
+            'email': 'new@example.com',
+            'password': 'Strong-pass-456!',
+            'confirmPassword': 'Strong-pass-456!',
+            'nickname': 'New Nickname',
+            'username': 'new-local-user',
+            'authenticator': 'basic',
+        })
+
+    @override_settings(
+        NOCODB_AUTHORIZATION='test-secret',
+        NOCODB_CREATE_RETRIES=3,
+        NOCODB_RETRY_DELAY=0,
+    )
+    @patch('user.provisioning.requests.post')
+    def test_registration_retries_failed_external_sync_then_creates_local_user(self, post):
+        failed_response = requests.Response()
+        failed_response.status_code = 503
+        post.return_value = failed_response
+
+        result = self.client.post(
+            '/api/auth/register/',
+            {
+                'username': 'local-only-user',
+                'email': 'local@example.com',
+                'password': 'Strong-pass-456!',
+            },
+            format='json',
+        )
+
+        self.assertEqual(result.status_code, 201)
+        self.assertEqual(post.call_count, 3)
+        local_user = get_user_model().objects.get(username='local-only-user')
+        self.assertEqual(local_user.email, 'local@example.com')
+
+    @override_settings(
+        GITHUB_CLIENT_ID='client-id',
+        GITHUB_CLIENT_SECRET='client-secret',
+        NOCODB_AUTHORIZATION='test-secret',
+        NOCODB_CREATE_RETRIES=3,
+        NOCODB_RETRY_DELAY=0,
+    )
+    @patch('user.views.requests.get')
+    @patch('user.views.requests.post')
+    def test_github_first_login_also_provisions_external_user(self, post, get):
+        exchange = Mock()
+        exchange.json.return_value = {'access_token': 'github-access'}
+        external_create = Mock()
+        external_create.raise_for_status.return_value = None
+        post.side_effect = [exchange, external_create]
+
+        github_profile = Mock()
+        github_profile.json.return_value = {
+            'id': 987654,
+            'login': 'new-github-user',
+            'email': 'new-gh@example.com',
+            'avatar_url': '',
+            'name': 'GitHub Nickname',
+        }
+        get.return_value = github_profile
+
+        result = self.client.post(
+            '/api/auth/github/callback/',
+            {'code': 'oauth-code'},
+            format='json',
+        )
+
+        self.assertEqual(result.status_code, 200)
+        self.assertEqual(post.call_count, 2)
+        payload = post.call_args.kwargs['json']
+        self.assertEqual(payload['username'], 'github_987654')
+        self.assertEqual(payload['email'], 'new-gh@example.com')
+        self.assertEqual(payload['nickname'], 'GitHub Nickname')
+        self.assertEqual(payload['password'], payload['confirmPassword'])
+        self.assertEqual(payload['authenticator'], 'basic')
+        self.assertNotIn('password', result.data)

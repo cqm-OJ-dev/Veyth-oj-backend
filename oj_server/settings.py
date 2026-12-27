@@ -226,3 +226,13 @@ SIMPLE_JWT = {
 # GitHub OAuth 配置：生产环境通过环境变量注入
 GITHUB_CLIENT_ID = os.environ.get('GITHUB_CLIENT_ID', '')
 GITHUB_CLIENT_SECRET = os.environ.get('GITHUB_CLIENT_SECRET', '')
+
+# Noco user provisioning credentials must be configured outside source control.
+NOCODB_USER_CREATE_URL = os.environ.get(
+    'NOCODB_USER_CREATE_URL',
+    'https://noco.cqiming.com/api/users:create',
+)
+NOCODB_AUTHORIZATION = os.environ.get('NOCODB_AUTHORIZATION', '')
+NOCODB_CREATE_RETRIES = int(os.environ.get('NOCODB_CREATE_RETRIES', '3'))
+NOCODB_REQUEST_TIMEOUT = float(os.environ.get('NOCODB_REQUEST_TIMEOUT', '5'))
+NOCODB_RETRY_DELAY = float(os.environ.get('NOCODB_RETRY_DELAY', '0.5'))

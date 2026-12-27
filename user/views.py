@@ -1,3 +1,4 @@
+import secrets
 import requests
 
 from django.conf import settings
@@ -12,6 +13,7 @@ from rest_framework_simplejwt.settings import api_settings
 from rest_framework_simplejwt.tokens import RefreshToken
 
 from .models import UserLoginSession, UserSettings
+from .provisioning import provision_external_user
 
 User = get_user_model()
 
@@ -95,7 +97,18 @@ def register(request):
         if User.objects.filter(username=username).exists():
             return Response({'error': '用户名已存在'}, status=status.HTTP_400_BAD_REQUEST)
 
-        user = User.objects.create_user(username=username, email=email, password=password)
+        provision_external_user(
+            username=username,
+            email=email,
+            password=password,
+            nickname=request.data.get('nickname', ''),
+        )
+        user = User.objects.create_user(
+            username=username,
+            email=email,
+            password=password,
+            nickname=request.data.get('nickname', ''),
+        )
         return Response({'message': '注册成功'}, status=status.HTTP_201_CREATED)
 
     except Exception as e:
@@ -192,10 +205,18 @@ def github_callback(request):
             status=status.HTTP_403_FORBIDDEN,
         )
     if user is None:
+        generated_password = secrets.token_urlsafe(32)
+        provision_external_user(
+            username=username,
+            email=gh_email or '',
+            password=generated_password,
+            nickname=gh_name,
+        )
         user = User.objects.create_user(
             username=username,
             email=gh_email or '',
-            password=User.objects.make_random_password(length=32),
+            password=generated_password,
+            nickname=gh_name or '',
         )
 
     # 更新 GitHub 同步的资料
