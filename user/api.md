@@ -8,6 +8,24 @@ Authorization: Bearer <access_token>
 
 也兼容 `Authorization: Token <access_token>`。
 
+## 系统用户 API Token
+
+管理员可在用户详情页底部的“系统 API”区域勾选“系统用户”并保存。系统用户会自动设为不可登录状态：用户名/密码登录与 GitHub 登录都不能为其签发用户会话。取消系统用户标记后，账号仍保持非激活状态；管理员可按需在账户信息中手动重新启用。
+
+保存后，后台在同一区域显示固定 Token。Token 在系统用户标记保持启用期间稳定，取消标记会立即使其失效；重新标记会生成新 Token。数据库只保存随机盐值，Token 由服务器 `SECRET_KEY` 派生。轮换 `SECRET_KEY` 会使所有系统 Token 失效。
+
+系统服务请求 API 时使用专用 `System` 认证前缀：
+
+```http
+Authorization: System <system_api_token>
+```
+
+此 Token 只用于 API 认证，不是用户密码，也不会签发或刷新 JWT。请像其他 API 密钥一样限制后台访问并避免将 Token 写入客户端代码、日志或源代码仓库。新增用户字段通过项目部署方式同步：
+
+```bash
+python manage.py migrate --run-syncdb
+```
+
 ## 管理员注销用户会话
 
 在 Django 管理后台的“用户”列表中选择一个或多个用户，然后使用“注销所选用户的所有有效会话”操作。此操作会立即使这些用户已签发的访问令牌失效，并将对应登录会话标记为已注销；列表中的“有效会话数”可用于确认当前登录状态。新登录会创建独立会话，未选中的用户不受影响。

@@ -233,7 +233,7 @@ class TeamApiTests(TestCase):
         contest = Contest.objects.create(
             title='Team round',
             team=team,
-            contest_format=Contest.FORMAT_LEDOU,
+            contest_format=Contest.FORMAT_IOI,
             access_type=Contest.ACCESS_TEAM_INVITE,
             start_time=timezone.now() + timedelta(days=1),
             end_time=timezone.now() + timedelta(days=1, hours=2),
@@ -242,6 +242,32 @@ class TeamApiTests(TestCase):
         self.assertEqual(contests.status_code, 200)
         self.assertEqual(contests.data[0]['id'], contest.id)
         self.assertEqual(contests.data[0]['problem_count'], 0)
+
+    def test_team_contest_rejects_removed_format(self):
+        team = Team.objects.create(name='No Ledou team', owner=self.owner)
+        TeamMembership.objects.create(
+            team=team,
+            user=self.owner,
+            role=TeamMembership.OWNER,
+        )
+        self.client.force_authenticate(self.owner)
+        start_time = timezone.now() + timedelta(days=1)
+
+        response = self.client.post(
+            f'/teams/{team.id}/contests/',
+            {
+                'title': 'Unsupported team contest',
+                'start_time': start_time.isoformat(),
+                'end_time': (start_time + timedelta(hours=2)).isoformat(),
+                'contest_format': 'LEDOU',
+            },
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertFalse(
+            Contest.objects.filter(title='Unsupported team contest').exists()
+        )
 
     def test_bulk_team_membership_changes_sync_message_group(self):
         team = Team.objects.create(name='Bulk membership team', owner=self.owner)

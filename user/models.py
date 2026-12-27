@@ -1,7 +1,9 @@
+import secrets
 import uuid
 
 from django.contrib.auth.models import AbstractUser
 from django.db import models
+from django.utils.crypto import salted_hmac
 
 
 class User(AbstractUser):
@@ -22,6 +24,45 @@ class User(AbstractUser):
     score = models.PositiveIntegerField('估值', default=0)
     last_submission_at = models.DateTimeField('最近提交时间', null=True, blank=True)
     is_banned = models.BooleanField('已封禁', default=False)
+    is_system_user = models.BooleanField('系统用户', default=False)
+    system_api_token_salt = models.CharField(
+        '系统 API Token 盐值',
+        max_length=64,
+        blank=True,
+        editable=False,
+    )
+
+    @property
+    def system_api_token(self):
+        if not self.is_system_user or not self.pk or not self.system_api_token_salt:
+            return ''
+        digest = salted_hmac(
+            'user.system_api_token',
+            f'{self.pk}:{self.system_api_token_salt}',
+            algorithm='sha256',
+        ).hexdigest()
+        return f'system_{self.pk}_{digest}'
+
+    def save(self, *args, **kwargs):
+        update_fields = kwargs.get('update_fields')
+        changed_fields = set(update_fields or ())
+        if self.is_system_user:
+            self.is_active = False
+            if not self.system_api_token_salt:
+                self.system_api_token_salt = secrets.token_urlsafe(32)
+        else:
+            self.system_api_token_salt = ''
+
+        if update_fields is not None and changed_fields.intersection({
+            'is_system_user',
+            'is_active',
+            'system_api_token_salt',
+        }):
+            kwargs['update_fields'] = changed_fields | {
+                'is_active',
+                'system_api_token_salt',
+            }
+        super().save(*args, **kwargs)
 
     class Meta:
         verbose_name = '用户'

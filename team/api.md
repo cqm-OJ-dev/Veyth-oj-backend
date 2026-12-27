@@ -133,7 +133,7 @@ The CSV export contains username, problem, status, score, and submission time.
 | `POST` | `/teams/<team_id>/contests/` | Owner or `manage_contests` |
 
 Create body fields: `title`, optional `description`, `start_time`, `end_time`,
-`contest_format` (`OI`, `ICPC`, `IOI`, `LEDOU`; default `ICPC`),
+`contest_format` (`OI`, `ICPC`, `IOI`; default `ICPC`),
 `access_type` (`public` or `team_invite`; default `team_invite`), and
 `require_registration` (default `true`). End time must be later than start
 time. Team contest problem management, registration, submissions, standings,

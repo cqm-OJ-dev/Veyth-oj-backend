@@ -35,7 +35,7 @@ Regular contests can set their format on creation and update it later:
 }
 ```
 
-`contest_format` accepts `OI`, `ICPC`, `IOI`, or `LEDOU` and defaults to
+`contest_format` accepts `OI`, `ICPC`, or `IOI` and defaults to
 `ICPC`. It is writable in both `POST /contest/` and `PATCH
 /contest/<contest_id>/`. The regular contest endpoint is staff-only and
 supports public contests. Team invitation contests must be created with
@@ -90,18 +90,29 @@ must be registered, and the problem must belong to the contest. Evaluation
 uses the judge service one test case per request and returns submission data
 with per-case results.
 
-Scoring behavior:
+Scoring and publication behavior:
 
-- `ICPC`: rank by accepted problem count, then penalty. Each unsuccessful
+- `ICPC`: rank by accepted problem count, then penalty. Each rejected, completed
   attempt before an accepted submission adds 20 minutes; solve time is minutes
-  since contest start.
-- `OI`: each user's latest submission score for a problem is used.
-- `IOI` and `LEDOU`: each user's highest submission score per problem is used.
-  `LEDOU` currently uses the same score aggregation as `IOI`.
+  since contest start. The first accepted submission for each problem is
+  reported in `first_bloods`, and its participant's problem cell has
+  `first_blood: true`. Pending, judging, and internal-error submissions do not
+  add penalty.
+- `OI`: each user's latest submission score for a problem is used. Before
+  `end_time`, the public standings return `scoreboard_visible: false` and an
+  empty `standing`; contest submission list/detail endpoints also hide results.
+  General submission list/detail endpoints also hide these submissions from
+  other users while allowing the submitter to view their own results. Final
+  scores and standings become visible at contest end.
+- `IOI`: each user's highest submission score per problem is used and standings
+  are visible during the contest.
 
-The score-based standings include rank, user ID, username, total score, solved
-count, and per-problem score/status. CSV export includes rank, user, solved
-count, score, and penalty where applicable.
+ICPC standings include rank, user ID, username, solved count, penalty, and
+per-problem solved flag, attempts, solve penalty, and first-blood flag. Score-based
+standings include rank, user ID, username, total score, solved count, and
+per-problem score/status. Scoreboard responses include `scoreboard_visible`.
+CSV export includes rank, user, solved count, score, and penalty where
+applicable; an OI export requested before the contest ends contains no rows.
 
 ## Deployment
 
@@ -109,4 +120,12 @@ Contest tables are synchronized with the repository's deployment command:
 
 ```bash
 python manage.py migrate --run-syncdb
+```
+
+Older contest rows using the removed `LEDOU` value are interpreted as `IOI`
+for existing records and API responses. To normalize stored values once during
+deployment, run:
+
+```bash
+python manage.py shell -c "from contest.models import Contest; Contest.objects.filter(contest_format='LEDOU').update(contest_format='IOI')"
 ```

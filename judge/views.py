@@ -3,7 +3,9 @@ from rest_framework.response import Response
 from rest_framework.permissions import AllowAny
 from rest_framework.exceptions import ValidationError
 from django.conf import settings
+from django.db.models import Q
 from django.shortcuts import get_object_or_404
+from django.utils import timezone
 from problems.models import Problem
 from .models import Submission, JudgeResult
 from .sandbox import judge_all
@@ -81,6 +83,16 @@ class SubmissionListView(generics.ListAPIView):
 
     def get_queryset(self):
         qs = Submission.objects.select_related('problem', 'user').all()
+        visible_contest_results = (
+            Q(contest_submission__isnull=True)
+            | ~Q(
+                contest_submission__contest__contest_format='OI',
+                contest_submission__contest__end_time__gt=timezone.now(),
+            )
+        )
+        if self.request.user.is_authenticated:
+            visible_contest_results |= Q(user=self.request.user)
+        qs = qs.filter(visible_contest_results)
         pid = self.request.query_params.get('problem_id')
         if pid:
             qs = qs.filter(problem_id=pid)
@@ -96,10 +108,24 @@ class SubmissionListView(generics.ListAPIView):
         return qs
 
 class SubmissionDetailView(generics.RetrieveAPIView):
-    queryset = Submission.objects.select_related('problem', 'user').prefetch_related('case_results').all()
     serializer_class = SubmissionDetailSerializer
     permission_classes = [AllowAny]
     lookup_field = 'pk'
+
+    def get_queryset(self):
+        visible_contest_results = (
+            Q(contest_submission__isnull=True)
+            | ~Q(
+                contest_submission__contest__contest_format='OI',
+                contest_submission__contest__end_time__gt=timezone.now(),
+            )
+        )
+        if self.request.user.is_authenticated:
+            visible_contest_results |= Q(user=self.request.user)
+        return Submission.objects.select_related(
+            'problem',
+            'user',
+        ).prefetch_related('case_results').filter(visible_contest_results)
 
 from rest_framework.decorators import api_view, permission_classes
 from django.views.decorators.csrf import csrf_exempt

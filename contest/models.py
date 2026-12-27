@@ -9,12 +9,10 @@ class Contest(models.Model):
     FORMAT_OI = 'OI'
     FORMAT_ICPC = 'ICPC'
     FORMAT_IOI = 'IOI'
-    FORMAT_LEDOU = 'LEDOU'
     FORMAT_CHOICES = [
         (FORMAT_OI, 'OI'),
         (FORMAT_ICPC, 'ICPC'),
         (FORMAT_IOI, 'IOI'),
-        (FORMAT_LEDOU, '乐多'),
     ]
     ACCESS_PUBLIC = 'public'
     ACCESS_TEAM_INVITE = 'team_invite'
@@ -61,6 +59,11 @@ class Contest(models.Model):
 
     def __str__(self):
         return self.title
+
+    @property
+    def effective_format(self):
+        # Older records used LEDOU for the same score aggregation as IOI.
+        return self.FORMAT_IOI if self.contest_format == 'LEDOU' else self.contest_format
 
     @property
     def status(self):

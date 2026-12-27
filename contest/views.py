@@ -112,6 +112,11 @@ class ContestSerializer(serializers.ModelSerializer):
             })
         return attrs
 
+    def to_representation(self, instance):
+        representation = super().to_representation(instance)
+        representation['contest_format'] = instance.effective_format
+        return representation
+
 
 class ContestListCreateView(generics.ListCreateAPIView):
     queryset = Contest.objects.all()
@@ -433,6 +438,11 @@ class ContestSubmissionListView(generics.ListAPIView):
             _visible_contests(self.request.user),
             pk=self.kwargs['pk'],
         )
+        if (
+            contest.effective_format == Contest.FORMAT_OI
+            and timezone.now() < contest.end_time
+        ):
+            return ContestSubmission.objects.none()
         return ContestSubmission.objects.filter(contest=contest).select_related(
             'submission',
             'submission__user',
@@ -445,9 +455,17 @@ class ContestSubmissionDetailView(generics.RetrieveAPIView):
     serializer_class = SubmissionDetailSerializer
 
     def get_queryset(self):
+        contest = get_object_or_404(
+            _visible_contests(self.request.user),
+            pk=self.kwargs['pk'],
+        )
+        if (
+            contest.effective_format == Contest.FORMAT_OI
+            and timezone.now() < contest.end_time
+        ):
+            return Submission.objects.none()
         return Submission.objects.filter(
-            contest_submission__contest__in=_visible_contests(self.request.user),
-            contest_submission__contest_id=self.kwargs['pk'],
+            contest_submission__contest=contest,
         ).select_related('problem', 'user').prefetch_related('case_results')
 
     lookup_url_kwarg = 'submission_id'
@@ -458,18 +476,39 @@ class ContestStandingView(APIView):
 
     def get(self, request, pk):
         contest = get_object_or_404(_visible_contests(request.user), pk=pk)
+        if (
+            contest.effective_format == Contest.FORMAT_OI
+            and timezone.now() < contest.end_time
+        ):
+            return Response({
+                'contest_id': contest.id,
+                'status': contest.status,
+                'contest_format': contest.effective_format,
+                'scoreboard_visible': False,
+                'standing': [],
+            })
         links = ContestSubmission.objects.filter(contest=contest).select_related(
             'submission',
             'submission__user',
             'contest_problem',
         )
 
-        if contest.contest_format in (
+        if contest.effective_format in (
             Contest.FORMAT_OI,
             Contest.FORMAT_IOI,
-            Contest.FORMAT_LEDOU,
         ):
             return self._score_standing(contest, links)
+
+        first_blood_links = {}
+        for link in links.filter(submission__status='Accepted').order_by(
+            'contest_problem_id',
+            'submission__created_at',
+            'submission_id',
+        ):
+            first_blood_links.setdefault(
+                link.contest_problem_id,
+                link,
+            )
 
         participants = {}
         for link in links.order_by('submission__created_at'):
@@ -489,7 +528,12 @@ class ContestStandingView(APIView):
             problem_key = link.contest_problem_id
             problem_record = participant['problems'].setdefault(
                 problem_key,
-                {'solved': False, 'attempts': 0, 'penalty': 0},
+                {
+                    'solved': False,
+                    'attempts': 0,
+                    'penalty': 0,
+                    'first_blood': False,
+                },
             )
             if problem_record['solved']:
                 continue
@@ -500,9 +544,17 @@ class ContestStandingView(APIView):
                 )
                 problem_record['solved'] = True
                 problem_record['penalty'] = elapsed + problem_record['attempts'] * 20
+                problem_record['first_blood'] = (
+                    first_blood_links.get(problem_key).submission_id
+                    == link.submission_id
+                )
                 participant['solved'] += 1
                 participant['penalty'] += problem_record['penalty']
-            else:
+            elif link.submission.status not in (
+                'Pending',
+                'Judging',
+                'Internal Error',
+            ):
                 problem_record['attempts'] += 1
 
         rows = sorted(
@@ -511,10 +563,25 @@ class ContestStandingView(APIView):
         )
         for rank, row in enumerate(rows, 1):
             row['rank'] = rank
+        first_bloods = []
+        for link in first_blood_links.values():
+            first_bloods.append({
+                'problem_id': link.contest_problem.problem_id,
+                'label': link.contest_problem.label,
+                'user_id': link.submission.user_id,
+                'username': (
+                    link.submission.user.username
+                    if link.submission.user else None
+                ),
+                'submission_id': link.submission_id,
+                'submitted_at': link.submission.created_at,
+            })
         return Response({
             'contest_id': contest.id,
             'status': contest.status,
-            'contest_format': contest.contest_format,
+            'contest_format': contest.effective_format,
+            'scoreboard_visible': True,
+            'first_bloods': first_bloods,
             'standing': rows,
         })
 
@@ -538,7 +605,7 @@ class ContestStandingView(APIView):
             )
             problem_id = link.contest_problem_id
             current_score = participant['_problem_scores'].get(problem_id)
-            if contest.contest_format == Contest.FORMAT_OI or current_score is None:
+            if contest.effective_format == Contest.FORMAT_OI or current_score is None:
                 current_score = submission.score
             else:
                 current_score = max(current_score, submission.score)
@@ -561,7 +628,8 @@ class ContestStandingView(APIView):
         return Response({
             'contest_id': contest.id,
             'status': contest.status,
-            'contest_format': contest.contest_format,
+            'contest_format': contest.effective_format,
+            'scoreboard_visible': True,
             'standing': rows,
         })
 

@@ -2,6 +2,7 @@ from django.contrib import admin
 from django.contrib.auth.admin import UserAdmin as DefaultUserAdmin
 from django.contrib import messages
 from django.db.models import Count, Q
+from django.utils.html import format_html
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 
@@ -29,7 +30,14 @@ class UserAdmin(DefaultUserAdmin):
                 'is_banned',
             ),
         }),
+        (_('系统 API'), {
+            'fields': (
+                'is_system_user',
+                'system_api_token_display',
+            ),
+        }),
     )
+    readonly_fields = ('system_api_token_display',)
     list_display = (
         'id',
         'username',
@@ -40,10 +48,17 @@ class UserAdmin(DefaultUserAdmin):
         'submission_count',
         'accepted_count',
         'is_banned',
+        'is_system_user',
         'is_staff',
         'active_login_sessions',
     )
     search_fields = ('username', 'email', 'nickname')
+
+    @admin.display(description='固定 API Token')
+    def system_api_token_display(self, obj):
+        if not obj or not obj.is_system_user:
+            return '启用“系统用户”并保存后生成'
+        return format_html('<code>{}</code>', obj.system_api_token)
 
     def get_queryset(self, request):
         return super().get_queryset(request).annotate(

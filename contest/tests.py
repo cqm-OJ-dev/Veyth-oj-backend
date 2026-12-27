@@ -82,6 +82,29 @@ class ContestApiTests(TestCase):
         self.contest.refresh_from_db()
         self.assertEqual(self.contest.contest_format, Contest.FORMAT_IOI)
 
+    def test_removed_contest_format_is_rejected(self):
+        staff_user = get_user_model().objects.create_user(
+            username='contest-admin-invalid-format',
+            password='Strong-pass-789!',
+            is_staff=True,
+        )
+        self.client.force_authenticate(staff_user)
+        start_time = timezone.now() + timedelta(days=1)
+
+        response = self.client.post(
+            '/contest/',
+            {
+                'title': 'Unsupported format',
+                'start_time': start_time.isoformat(),
+                'end_time': (start_time + timedelta(hours=2)).isoformat(),
+                'contest_format': 'LEDOU',
+            },
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertFalse(Contest.objects.filter(title='Unsupported format').exists())
+
     def test_registration_and_cancel(self):
         self.client.force_authenticate(self.user)
 
@@ -221,3 +244,149 @@ class ContestApiTests(TestCase):
         row = response.data['standing'][0]
         self.assertEqual(row['solved'], 1)
         self.assertGreaterEqual(row['penalty'], 20)
+        self.assertIn('first_bloods', response.data)
+
+    def test_oi_hides_scores_and_submissions_until_contest_ends(self):
+        self.contest.contest_format = Contest.FORMAT_OI
+        self.contest.save(update_fields=['contest_format'])
+        submission = Submission.objects.create(
+            user=self.user,
+            problem=self.problem,
+            language='python',
+            code='accepted',
+            status='Accepted',
+            score=100,
+            total_cases=1,
+        )
+        ContestSubmission.objects.create(
+            contest=self.contest,
+            contest_problem=self.contest_problem,
+            submission=submission,
+        )
+        latest_submission = Submission.objects.create(
+            user=self.user,
+            problem=self.problem,
+            language='python',
+            code='latest',
+            status='Wrong Answer',
+            score=40,
+            total_cases=1,
+        )
+        ContestSubmission.objects.create(
+            contest=self.contest,
+            contest_problem=self.contest_problem,
+            submission=latest_submission,
+        )
+
+        hidden = self.client.get(f'/contest/{self.contest.id}/standing/')
+        hidden_submissions = self.client.get(
+            f'/contest/{self.contest.id}/submissions/',
+        )
+        hidden_detail = self.client.get(
+            f'/contest/{self.contest.id}/submissions/{submission.id}/',
+        )
+
+        self.assertEqual(hidden.status_code, 200)
+        self.assertFalse(hidden.data['scoreboard_visible'])
+        self.assertEqual(hidden.data['standing'], [])
+        self.assertEqual(hidden_submissions.data['count'], 0)
+        self.assertEqual(hidden_detail.status_code, 404)
+        public_submissions = self.client.get('/submissions/')
+        self.assertNotIn(submission.id, [
+            item['id'] for item in public_submissions.data['results']
+        ])
+        self.assertEqual(
+            self.client.get(f'/submissions/{submission.id}/').status_code,
+            404,
+        )
+        self.client.force_authenticate(self.user)
+        self.assertIn(
+            submission.id,
+            [item['id'] for item in self.client.get('/submissions/').data['results']],
+        )
+
+        self.contest.end_time = timezone.now() - timedelta(seconds=1)
+        self.contest.save(update_fields=['end_time'])
+        published = self.client.get(f'/contest/{self.contest.id}/standing/')
+
+        self.assertTrue(published.data['scoreboard_visible'])
+        self.assertEqual(published.data['standing'][0]['score'], 40)
+
+    def test_ioi_keeps_highest_score_for_each_problem(self):
+        self.contest.contest_format = Contest.FORMAT_IOI
+        self.contest.save(update_fields=['contest_format'])
+        for code, score in (('high', 80), ('low', 30)):
+            submission = Submission.objects.create(
+                user=self.user,
+                problem=self.problem,
+                language='python',
+                code=code,
+                status='Wrong Answer',
+                score=score,
+                total_cases=1,
+            )
+            ContestSubmission.objects.create(
+                contest=self.contest,
+                contest_problem=self.contest_problem,
+                submission=submission,
+            )
+
+        response = self.client.get(f'/contest/{self.contest.id}/standing/')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['standing'][0]['score'], 80)
+
+    def test_icpc_reports_first_accepted_submission_per_problem(self):
+        another_user = get_user_model().objects.create_user(
+            username='first-blood-contestant',
+            password='Strong-pass-456!',
+        )
+        first = Submission.objects.create(
+            user=another_user,
+            problem=self.problem,
+            language='python',
+            code='first',
+            status='Accepted',
+            total_cases=1,
+        )
+        later = Submission.objects.create(
+            user=self.user,
+            problem=self.problem,
+            language='python',
+            code='later',
+            status='Accepted',
+            total_cases=1,
+        )
+        first.created_at = self.contest.start_time + timedelta(minutes=10)
+        first.save(update_fields=['created_at'])
+        later.created_at = self.contest.start_time + timedelta(minutes=15)
+        later.save(update_fields=['created_at'])
+        ContestSubmission.objects.create(
+            contest=self.contest,
+            contest_problem=self.contest_problem,
+            submission=first,
+        )
+        ContestSubmission.objects.create(
+            contest=self.contest,
+            contest_problem=self.contest_problem,
+            submission=later,
+        )
+
+        response = self.client.get(f'/contest/{self.contest.id}/standing/')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['first_bloods'][0]['label'], 'A')
+        self.assertEqual(
+            response.data['first_bloods'][0]['submission_id'],
+            first.id,
+        )
+        first_row = next(
+            row for row in response.data['standing']
+            if row['user_id'] == another_user.id
+        )
+        later_row = next(
+            row for row in response.data['standing']
+            if row['user_id'] == self.user.id
+        )
+        self.assertTrue(first_row['problems'][self.contest_problem.id]['first_blood'])
+        self.assertFalse(later_row['problems'][self.contest_problem.id]['first_blood'])

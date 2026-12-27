@@ -1,4 +1,5 @@
 from django.contrib.auth import get_user_model
+from django.forms.models import model_to_dict
 from django.test import Client, TestCase
 from django.urls import reverse
 from rest_framework.test import APIClient
@@ -151,3 +152,58 @@ class UserProfileAndSettingsApiTests(TestCase):
             ).count(),
             1,
         )
+
+    def test_system_user_has_stable_api_token_and_cannot_login(self):
+        self.user.is_system_user = True
+        self.user.save()
+        token = self.user.system_api_token
+
+        self.user.refresh_from_db()
+        self.assertFalse(self.user.is_active)
+        self.assertEqual(self.user.system_api_token, token)
+        self.assertNotIn(token, model_to_dict(self.user).values())
+
+        login = self.client.post(
+            '/api/auth/login/',
+            {'username': self.user.username, 'password': 'Strong-pass-123!'},
+            format='json',
+        )
+        self.assertEqual(login.status_code, 401)
+
+        api_client = APIClient()
+        api_client.credentials(HTTP_AUTHORIZATION=f'System {token}')
+        response = api_client.get('/api/me/profile/')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['username'], self.user.username)
+
+    def test_system_token_is_rejected_if_invalid_or_user_is_unmarked(self):
+        self.user.is_system_user = True
+        self.user.save()
+        token = self.user.system_api_token
+        api_client = APIClient()
+        api_client.credentials(HTTP_AUTHORIZATION=f'System {token}x')
+        self.assertEqual(api_client.get('/api/me/profile/').status_code, 401)
+
+        self.user.is_system_user = False
+        self.user.save()
+        api_client.credentials(HTTP_AUTHORIZATION=f'System {token}')
+        self.assertEqual(api_client.get('/api/me/profile/').status_code, 401)
+
+    def test_admin_shows_system_token_at_bottom_of_user_detail(self):
+        self.user.is_system_user = True
+        self.user.save()
+        admin_user = get_user_model().objects.create_superuser(
+            username='system-token-admin',
+            email='system-admin@example.com',
+            password='Strong-pass-789!',
+        )
+        admin_client = Client()
+        admin_client.force_login(admin_user)
+
+        response = admin_client.get(
+            reverse('admin:user_user_change', args=[self.user.pk]),
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, self.user.system_api_token)
+        self.assertContains(response, '系统 API')

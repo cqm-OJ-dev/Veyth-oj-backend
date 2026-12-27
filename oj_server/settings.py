@@ -204,6 +204,7 @@ JUDGE_ALLOWED_LANGUAGES = [
 # DRF 配置
 REST_FRAMEWORK = {
     'DEFAULT_AUTHENTICATION_CLASSES': (
+        'user.authentication.SystemApiTokenAuthentication',
         'user.authentication.SessionJWTAuthentication',
     ),
     'DEFAULT_FILTER_BACKENDS': [

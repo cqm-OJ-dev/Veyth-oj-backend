@@ -186,6 +186,11 @@ def github_callback(request):
     # 4. 查找或创建 Django 用户（GitHub ID 唯一标识）
     username = f'github_{gh_user_id}'
     user = User.objects.filter(username=username).first()
+    if user is not None and (user.is_system_user or not user.is_active):
+        return Response(
+            {'error': '此账号不可用于登录'},
+            status=status.HTTP_403_FORBIDDEN,
+        )
     if user is None:
         user = User.objects.create_user(
             username=username,

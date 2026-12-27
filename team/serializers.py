@@ -186,7 +186,7 @@ class TeamContestCreateSerializer(serializers.Serializer):
     start_time = serializers.DateTimeField()
     end_time = serializers.DateTimeField()
     contest_format = serializers.ChoiceField(
-        choices=['OI', 'ICPC', 'IOI', 'LEDOU'],
+        choices=['OI', 'ICPC', 'IOI'],
         default='ICPC',
     )
     access_type = serializers.ChoiceField(
