@@ -6,7 +6,7 @@ from .models import SiteSettings
 
 @admin.register(SiteSettings)
 class SiteSettingsAdmin(admin.ModelAdmin):
-    list_display = ('admin_enabled', 'updated_at')
+    list_display = ('admin_enabled', 'loading_logo', 'updated_at')
 
     def has_add_permission(self, request):
         # 仅允许 superuser 修改/新增

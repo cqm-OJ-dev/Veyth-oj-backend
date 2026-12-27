@@ -4,6 +4,8 @@ from django.db import models
 class SiteSettings(models.Model):
     """站点级别的设置（单例模型）。"""
     admin_enabled = models.BooleanField('管理平台启用', default=True)
+    # 加载动画中央 Logo：留空则使用 OJ 默认 Logo（/logo.png）。支持 URL 或 data:image/...
+    loading_logo = models.CharField('加载动画Logo', max_length=500, blank=True, default='')
     updated_at = models.DateTimeField('更新时间', auto_now=True)
 
     def __str__(self):
